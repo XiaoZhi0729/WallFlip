@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="GradleMigrationSettings" migrationVersion="1" />
+  <component name="GradleSettings">
+    <option name="linkedExternalProjectsSettings">
+      <GradleProjectSettings>
+        <compositeConfiguration>
+          <compositeBuild compositeDefinitionSource="SCRIPT">
+            <builds>
+              <build path="$PROJECT_DIR$/miuix-main/miuix-main" name="compose-miuix-ui">
+                <projects>
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/baselineprofile" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/docs" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/docs/demo" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/docs/iconGen" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/example" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/example/android" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/example/desktop" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/example/macos" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/example/shared" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/example/web" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/miuix-blur" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/miuix-core" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/miuix-icons" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/miuix-navigation3-ui" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/miuix-preference" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/miuix-shapes" />
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/miuix-ui" />
+                </projects>
+              </build>
+              <build path="$PROJECT_DIR$/miuix-main/miuix-main/build-plugins" name="build-plugins">
+                <projects>
+                  <project path="$PROJECT_DIR$/miuix-main/miuix-main/build-plugins" />
+                </projects>
+              </build>
+            </builds>
+          </compositeBuild>
+        </compositeConfiguration>
+        <option name="testRunner" value="CHOOSE_PER_TEST" />
+        <option name="externalProjectPath" value="$PROJECT_DIR$" />
+        <option name="modules">
+          <set>
+            <option value="$PROJECT_DIR$" />
+            <option value="$PROJECT_DIR$/app" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/baselineprofile" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/build-plugins" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/docs" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/docs/demo" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/docs/iconGen" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/example" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/example/android" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/example/desktop" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/example/macos" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/example/shared" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/example/web" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/miuix-blur" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/miuix-core" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/miuix-icons" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/miuix-navigation3-ui" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/miuix-preference" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/miuix-shapes" />
+            <option value="$PROJECT_DIR$/miuix-main/miuix-main/miuix-ui" />
+          </set>
+        </option>
+      </GradleProjectSettings>
+    </option>
+  </component>
+</project>
