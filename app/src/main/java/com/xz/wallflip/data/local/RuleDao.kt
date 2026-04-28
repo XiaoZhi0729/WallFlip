@@ -1,0 +1,54 @@
+package com.xz.wallflip.data.local
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+abstract class RuleDao {
+    @Query("SELECT * FROM rules ORDER BY sortOrder ASC, createdAt DESC")
+    abstract fun getAllRules(): Flow<List<RuleEntity>>
+
+    @Query("SELECT * FROM rules ORDER BY sortOrder ASC, createdAt DESC")
+    abstract suspend fun getAllRulesOnce(): List<RuleEntity>
+
+    @Query("SELECT * FROM rules WHERE id = :id")
+    abstract suspend fun getRuleById(id: Long): RuleEntity?
+
+    @Query("SELECT * FROM rules WHERE enabled = 1 ORDER BY sortOrder ASC")
+    abstract suspend fun getEnabledRules(): List<RuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertRule(rule: RuleEntity): Long
+
+    @Update
+    abstract suspend fun updateRule(rule: RuleEntity)
+
+    @Delete
+    abstract suspend fun deleteRule(rule: RuleEntity)
+
+    @Query("DELETE FROM rules WHERE id = :id")
+    abstract suspend fun deleteRuleById(id: Long)
+
+    @Query("UPDATE rules SET enabled = 0 WHERE id != :ruleId")
+    abstract suspend fun disableOtherRules(ruleId: Long)
+
+    @Query("UPDATE rules SET enabled = 0")
+    abstract suspend fun disableAllRules()
+
+    @Query("UPDATE rules SET enabled = 1 WHERE id = :ruleId")
+    abstract suspend fun enableRule(ruleId: Long)
+
+    @Transaction
+    open suspend fun enableRuleExclusively(ruleId: Long) {
+        disableOtherRules(ruleId)
+        if (ruleId != 0L) {
+            enableRule(ruleId)
+        }
+    }
+}
