@@ -1,0 +1,186 @@
+package com.xz.wallflip.domain.scheduler
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import com.xz.wallflip.data.model.TriggerCondition
+import com.xz.wallflip.data.model.WallpaperRule
+import com.xz.wallflip.data.sunrise.SunriseCalculator
+import com.xz.wallflip.util.LocationHelper
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+
+class WallpaperScheduler(private val context: Context) {
+    private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+    suspend fun scheduleRule(rule: WallpaperRule, applyImmediately: Boolean = true) {
+        if (!rule.enabled) {
+            cancelRule(rule)
+            return
+        }
+
+        // 立即应用当前时段的壁纸
+        if (applyImmediately) {
+            applyCurrentWallpaper(rule)
+        }
+
+        when (val trigger = rule.trigger) {
+            is TriggerCondition.FixedTime -> scheduleFixedTime(rule, trigger.time)
+            is TriggerCondition.DayNightMode -> scheduleDayNightMode(rule, trigger)
+        }
+    }
+
+    private suspend fun applyCurrentWallpaper(rule: WallpaperRule) {
+        val wallpaperSetter = com.xz.wallflip.domain.wallpaper.WallpaperSetter(context)
+
+        when (val trigger = rule.trigger) {
+            is TriggerCondition.FixedTime -> {
+                wallpaperSetter.setWallpaper(rule.dayWallpaper)
+            }
+            is TriggerCondition.DayNightMode -> {
+                val isDay = isDaytime(trigger)
+                val wallpaper = if (isDay) {
+                    rule.dayWallpaper
+                } else {
+                    rule.nightWallpaper ?: rule.dayWallpaper
+                }
+                wallpaperSetter.setWallpaper(wallpaper)
+            }
+        }
+    }
+
+    private suspend fun isDaytime(trigger: TriggerCondition.DayNightMode): Boolean {
+        val location = LocationHelper.getCurrentLocation(context) ?: return true
+
+        val sunTimes = SunriseCalculator.calculate(
+            LocalDate.now(),
+            location.latitude,
+            location.longitude
+        )
+
+        val sunriseTime = sunTimes.sunrise.plusMinutes(trigger.sunriseOffsetMinutes.toLong())
+        val sunsetTime = sunTimes.sunset.plusMinutes(trigger.sunsetOffsetMinutes.toLong())
+        val now = LocalTime.now()
+
+        return now.isAfter(sunriseTime) && now.isBefore(sunsetTime)
+    }
+
+    fun cancelRule(rule: WallpaperRule) {
+        // 取消日间闹钟
+        val dayIntent = Intent(context, WallpaperReceiver::class.java)
+        val dayPendingIntent = PendingIntent.getBroadcast(
+            context,
+            rule.id.toInt(),
+            dayIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(dayPendingIntent)
+
+        // 取消夜间闹钟（使用不同的 request code）
+        val nightIntent = Intent(context, WallpaperReceiver::class.java)
+        val nightPendingIntent = PendingIntent.getBroadcast(
+            context,
+            rule.id.toInt() + 100000,
+            nightIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(nightPendingIntent)
+    }
+
+    private fun scheduleFixedTime(rule: WallpaperRule, time: LocalTime) {
+        val now = LocalDateTime.now()
+        var targetDateTime = LocalDateTime.of(LocalDate.now(), time)
+
+        if (targetDateTime.isBefore(now)) {
+            targetDateTime = targetDateTime.plusDays(1)
+        }
+
+        val triggerAtMillis = targetDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+        val intent = Intent(context, WallpaperReceiver::class.java).apply {
+            putExtra("rule_id", rule.id)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            rule.id.toInt(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        alarmManager.setExactAndAllowWhileIdle(
+            AlarmManager.RTC_WAKEUP,
+            triggerAtMillis,
+            pendingIntent
+        )
+    }
+
+    private suspend fun scheduleDayNightMode(rule: WallpaperRule, trigger: TriggerCondition.DayNightMode) {
+        val location = LocationHelper.getCurrentLocation(context) ?: return
+
+        val sunTimes = SunriseCalculator.calculate(
+            LocalDate.now(),
+            location.latitude,
+            location.longitude
+        )
+
+        val sunriseTime = sunTimes.sunrise.plusMinutes(trigger.sunriseOffsetMinutes.toLong())
+        val sunsetTime = sunTimes.sunset.plusMinutes(trigger.sunsetOffsetMinutes.toLong())
+
+        val now = LocalDateTime.now()
+
+        // 调度日出时间（切换到日间壁纸）
+        var sunriseDateTime = LocalDateTime.of(LocalDate.now(), sunriseTime)
+        if (sunriseDateTime.isBefore(now)) {
+            sunriseDateTime = sunriseDateTime.plusDays(1)
+        }
+
+        val sunriseIntent = Intent(context, WallpaperReceiver::class.java).apply {
+            putExtra("rule_id", rule.id)
+            putExtra("is_day", true)
+        }
+        val sunrisePendingIntent = PendingIntent.getBroadcast(
+            context,
+            rule.id.toInt(),
+            sunriseIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        alarmManager.setExactAndAllowWhileIdle(
+            AlarmManager.RTC_WAKEUP,
+            sunriseDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+            sunrisePendingIntent
+        )
+
+        // 调度日落时间（切换到夜间壁纸）
+        var sunsetDateTime = LocalDateTime.of(LocalDate.now(), sunsetTime)
+        if (sunsetDateTime.isBefore(now)) {
+            sunsetDateTime = sunsetDateTime.plusDays(1)
+        }
+
+        val sunsetIntent = Intent(context, WallpaperReceiver::class.java).apply {
+            putExtra("rule_id", rule.id)
+            putExtra("is_day", false)
+        }
+        val sunsetPendingIntent = PendingIntent.getBroadcast(
+            context,
+            rule.id.toInt() + 100000,
+            sunsetIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        alarmManager.setExactAndAllowWhileIdle(
+            AlarmManager.RTC_WAKEUP,
+            sunsetDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+            sunsetPendingIntent
+        )
+    }
+
+    suspend fun rescheduleAllRules(rules: List<WallpaperRule>) {
+        rules.forEach { rule ->
+            scheduleRule(rule)
+        }
+    }
+}
