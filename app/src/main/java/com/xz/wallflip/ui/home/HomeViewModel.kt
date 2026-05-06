@@ -17,8 +17,23 @@ class HomeViewModel(
     private val _rules = MutableStateFlow<List<WallpaperRule>>(emptyList())
     val rules: StateFlow<List<WallpaperRule>> = _rules.asStateFlow()
 
+    private val _selectedIds = MutableStateFlow<Set<Long>>(emptySet())
+    val selectedIds: StateFlow<Set<Long>> = _selectedIds.asStateFlow()
+
+    private val _isInSelectionMode = MutableStateFlow(false)
+    val isInSelectionMode: StateFlow<Boolean> = _isInSelectionMode.asStateFlow()
+
     init {
         loadRules()
+
+        viewModelScope.launch {
+            _rules.collect { newRules ->
+                if (newRules.isEmpty()) {
+                    _isInSelectionMode.value = false
+                    _selectedIds.value = emptySet()
+                }
+            }
+        }
     }
 
     private fun loadRules() {
@@ -54,6 +69,61 @@ class HomeViewModel(
         viewModelScope.launch {
             scheduler.cancelRule(rule)
             repository.deleteRule(rule)
+        }
+    }
+
+    fun enterSelectionMode(ruleId: Long) {
+        _isInSelectionMode.value = true
+        _selectedIds.value = setOf(ruleId)
+    }
+
+    fun enterSelectionMode() {
+        _isInSelectionMode.value = true
+        _selectedIds.value = emptySet()
+    }
+
+    fun toggleSelection(ruleId: Long) {
+        val current = _selectedIds.value
+        _selectedIds.value = if (ruleId in current) {
+            current - ruleId
+        } else {
+            current + ruleId
+        }
+    }
+
+    fun exitSelectionMode() {
+        _isInSelectionMode.value = false
+        _selectedIds.value = emptySet()
+    }
+
+    fun toggleSelectAll() {
+        val allIds = _rules.value.map { it.id }.toSet()
+        _selectedIds.value = if (_selectedIds.value == allIds) emptySet() else allIds
+    }
+
+    fun deleteSelected() {
+        viewModelScope.launch {
+            val ids = _selectedIds.value
+            if (ids.isEmpty()) return@launch
+
+            _rules.value
+                .filter { it.id in ids }
+                .forEach { scheduler.cancelRule(it) }
+
+            repository.deleteRulesByIds(ids.toList())
+
+            _selectedIds.value = emptySet()
+            _isInSelectionMode.value = false
+        }
+    }
+
+    fun reorderRules(orderedRules: List<WallpaperRule>) {
+        viewModelScope.launch {
+            orderedRules.forEachIndexed { index, rule ->
+                if (rule.sortOrder != index) {
+                    repository.updateRule(rule.copy(sortOrder = index))
+                }
+            }
         }
     }
 }

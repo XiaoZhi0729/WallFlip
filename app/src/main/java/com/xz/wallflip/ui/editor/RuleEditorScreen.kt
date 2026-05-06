@@ -1,32 +1,30 @@
 package com.xz.wallflip.ui.editor
 
 import android.net.Uri
-import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.extended.Ok
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,11 +36,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.xz.wallflip.data.model.WallpaperSource
+import com.xz.wallflip.ui.components.BlurredTopBar
 import com.xz.wallflip.ui.components.WallpaperThumbnail
+import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
 import com.xz.wallflip.util.ImageHelper
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -54,22 +54,17 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.blur.BlendColorEntry
-import top.yukonga.miuix.kmp.blur.BlurColors
-import top.yukonga.miuix.kmp.blur.isRenderEffectSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.blur.textureBlur
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.miuixShape
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
 import java.time.LocalTime
 
 @Composable
 fun RuleEditorScreen(
     viewModel: RuleEditorViewModel,
+    onNavigateToWallpaperEditor: (initialPage: Int) -> Unit,
     onNavigateBack: () -> Unit
 ) {
     val name by viewModel.name.collectAsState()
@@ -79,16 +74,24 @@ fun RuleEditorScreen(
     val sunsetOffsetMinutes by viewModel.sunsetOffsetMinutes.collectAsState()
     val dayWallpaper by viewModel.dayWallpaper.collectAsState()
     val nightWallpaper by viewModel.nightWallpaper.collectAsState()
+    val lockScreenChangeEnabled by viewModel.lockScreenChangeEnabled.collectAsState()
+    val saveError by viewModel.saveError.collectAsState()
 
     val context = LocalContext.current
     var showTimePicker by remember { mutableStateOf(false) }
     var selectingWallpaperFor by remember { mutableStateOf<WallpaperSlot?>(null) }
+    var pendingAdjustUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingAdjustSlot by remember { mutableStateOf<WallpaperSlot?>(null) }
 
     val scrollBehavior = MiuixScrollBehavior()
-    val blurSupported = isRenderEffectSupported()
-    Log.d("RuleEditorScreen", "Blur supported: $blurSupported")
-    val backdrop = if (blurSupported) rememberLayerBackdrop() else null
-    Log.d("RuleEditorScreen", "Backdrop created: ${backdrop != null}")
+    val backdrop = rememberTopBarBlurBackdrop()
+
+    LaunchedEffect(saveError) {
+        saveError?.let { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            viewModel.clearSaveError()
+        }
+    }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -96,216 +99,213 @@ fun RuleEditorScreen(
         uri?.let {
             val permanentUri = ImageHelper.copyImageToInternalStorage(context, it)
             permanentUri?.let { savedUri ->
-                when (selectingWallpaperFor) {
-                    WallpaperSlot.DAY -> viewModel.updateDayWallpaper(WallpaperSource.LocalImage(savedUri))
-                    WallpaperSlot.NIGHT -> viewModel.updateNightWallpaper(WallpaperSource.LocalImage(savedUri))
-                    null -> {}
-                }
+                pendingAdjustUri = savedUri
+                pendingAdjustSlot = selectingWallpaperFor
             }
-            selectingWallpaperFor = null
         }
+        selectingWallpaperFor = null
     }
 
     Scaffold(
         topBar = {
-            Box(
-                modifier = if (backdrop != null) {
-                    Modifier.textureBlur(
-                        backdrop = backdrop,
-                        shape = RectangleShape,
-                        blurRadius = 50f,
-                        colors = BlurColors(
-                            blendColors = listOf(
-                                BlendColorEntry(color = MiuixTheme.colorScheme.surface.copy(0.6f))
-                            )
-                        )
-                    )
-                } else Modifier.background(MiuixTheme.colorScheme.surface)
-            ) {
+            BlurredTopBar(backdrop = backdrop) {
                 TopAppBar(
-                    title = "编辑规则",
-                    color = Color.Transparent,
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
+                title = "编辑规则",
+                color = androidx.compose.ui.graphics.Color.Transparent,
+                scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(MiuixIcons.Back, contentDescription = "返回")
                     }
-                )
-            }
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    viewModel.saveRule(onNavigateBack)
+                },
+                actions = {
+                    IconButton(onClick = { viewModel.saveRule(onNavigateBack) }) {
+                        Icon(MiuixIcons.Ok, contentDescription = "保存")
+                    }
                 }
-            ) {
-                Icon(Icons.Default.Check, contentDescription = "保存")
+                )
             }
         }
     ) { paddingValues ->
         Box(
-            modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MiuixTheme.colorScheme.background)
+                .layerBackdrop(backdrop)
         ) {
-            Column(
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MiuixTheme.colorScheme.background)
-                    .padding(paddingValues)
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    .verticalScroll(rememberScrollState())
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .padding(bottom = paddingValues.calculateBottomPadding()),
+                contentPadding = PaddingValues(top = paddingValues.calculateTopPadding()),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // ─── 规则名称 ───
-            SmallTitle(text = "规则名称")
-            TextField(
-                value = name,
-                onValueChange = { viewModel.updateName(it) },
-                label = "给规则起个名字",
-                labelColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                useLabelAsPlaceholder = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp)
-            )
-
-            // ─── 触发条件 ───
-            SmallTitle(text = "触发条件")
-            Card(
-                modifier = Modifier
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-                insideMargin = PaddingValues(16.dp)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // 日夜模式
-                    TriggerTypeOption(
-                        label = "日夜自动切换",
-                        summary = "根据日出日落自动更换日间/夜间壁纸",
-                        selected = triggerType == TriggerType.DAY_NIGHT,
-                        onClick = { viewModel.updateTriggerType(TriggerType.DAY_NIGHT) }
-                    )
-
-                    if (triggerType == TriggerType.DAY_NIGHT) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "日出偏移",
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                                Text(
-                                    text = "${sunriseOffsetMinutes}分钟",
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.primary
-                                )
-                            }
-                            Slider(
-                                value = sunriseOffsetMinutes.toFloat(),
-                                onValueChange = { value ->
-                                    viewModel.updateSunriseOffsetMinutes(value.toInt())
-                                },
-                                valueRange = -120f..120f,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "日落偏移",
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                                Text(
-                                    text = "${sunsetOffsetMinutes}分钟",
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.primary
-                                )
-                            }
-                            Slider(
-                                value = sunsetOffsetMinutes.toFloat(),
-                                onValueChange = { value ->
-                                    viewModel.updateSunsetOffsetMinutes(value.toInt())
-                                },
-                                valueRange = -120f..120f,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-
-                    // 定时模式
-                    TriggerTypeOption(
-                        label = "定时切换",
-                        summary = "在固定的时间点更换壁纸",
-                        selected = triggerType == TriggerType.FIXED_TIME,
-                        onClick = { viewModel.updateTriggerType(TriggerType.FIXED_TIME) }
-                    )
-
-                    if (triggerType == TriggerType.FIXED_TIME) {
-                        Button(
-                            onClick = { showTimePicker = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("${fixedTime.hour.toString().padStart(2, '0')}:${fixedTime.minute.toString().padStart(2, '0')}")
-                        }
-                    }
-                }
-            }
-
-            // ─── 壁纸来源 ───
-            SmallTitle(text = "壁纸来源")
-            Card(
-                modifier = Modifier
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-                insideMargin = PaddingValues(16.dp)
-            ) {
+            // ─── 壁纸选择 ───
+            item {
+                Spacer(Modifier.height(12.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     WallpaperPickerCard(
                         source = dayWallpaper,
-                        label = if (triggerType == TriggerType.DAY_NIGHT) "浅色模式" else "日间壁纸",
-                        onClick = {
-                            selectingWallpaperFor = WallpaperSlot.DAY
-                            imagePickerLauncher.launch("image/*")
-                        },
+                        label = getDayWallpaperLabel(triggerType),
+                        onClick = { onNavigateToWallpaperEditor(0) },
                         modifier = Modifier.weight(1f)
                     )
                     WallpaperPickerCard(
                         source = nightWallpaper,
-                        label = if (triggerType == TriggerType.DAY_NIGHT) "深色模式" else "夜间壁纸",
-                        onClick = {
-                            selectingWallpaperFor = WallpaperSlot.NIGHT
-                            imagePickerLauncher.launch("image/*")
-                        },
+                        label = getNightWallpaperLabel(triggerType),
+                        onClick = { onNavigateToWallpaperEditor(1) },
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(72.dp))
+            // ─── 规则名称 ───
+            item {
+                Spacer(Modifier.height(12.dp))
+                SmallTitle(text = "规则名称")
             }
+            item {
+                TextField(
+                    value = name,
+                    onValueChange = { viewModel.updateName(it) },
+                    label = "给规则起个名字",
+                    labelColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    useLabelAsPlaceholder = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp)
+                )
+            }
+
+            // ─── 触发条件 ───
+            item {
+                SmallTitle(text = "触发条件")
+            }
+            item {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                    insideMargin = PaddingValues(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        TriggerTypeOption(
+                            label = "日夜自动切换",
+                            summary = "根据日出日落自动更换日间/夜间壁纸",
+                            selected = triggerType == TriggerType.DAY_NIGHT,
+                            onClick = { viewModel.updateTriggerType(TriggerType.DAY_NIGHT) }
+                        )
+
+                        if (triggerType == TriggerType.DAY_NIGHT) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "日出偏移",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                    Text(
+                                        text = formatOffsetLabel(sunriseOffsetMinutes),
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.primary
+                                    )
+                                }
+                                Slider(
+                                    value = sunriseOffsetMinutes.toFloat(),
+                                    onValueChange = { viewModel.updateSunriseOffsetMinutes(it.toInt()) },
+                                    valueRange = -120f..120f,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "日落偏移",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                    Text(
+                                        text = formatOffsetLabel(sunsetOffsetMinutes),
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.primary
+                                    )
+                                }
+                                Slider(
+                                    value = sunsetOffsetMinutes.toFloat(),
+                                    onValueChange = { viewModel.updateSunsetOffsetMinutes(it.toInt()) },
+                                    valueRange = -120f..120f,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+
+                        TriggerTypeOption(
+                            label = "跟随系统深浅色",
+                            summary = "系统切换浅色/深色模式时更换对应壁纸",
+                            selected = triggerType == TriggerType.SYSTEM_THEME,
+                            onClick = { viewModel.updateTriggerType(TriggerType.SYSTEM_THEME) }
+                        )
+
+                        TriggerTypeOption(
+                            label = "定时切换",
+                            summary = "在固定的时间点更换壁纸",
+                            selected = triggerType == TriggerType.FIXED_TIME,
+                            onClick = { viewModel.updateTriggerType(TriggerType.FIXED_TIME) }
+                        )
+
+                        if (triggerType == TriggerType.FIXED_TIME) {
+                            Button(
+                                onClick = { showTimePicker = true },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("切换时间 ${formatTime(fixedTime)}")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ─── 锁屏触发 ───
+            item {
+                SmallTitle(text = "锁屏触发")
+            }
+            item {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp)
+                ) {
+                    SwitchPreference(
+                        checked = lockScreenChangeEnabled,
+                        onCheckedChange = { viewModel.updateLockScreenChangeEnabled(it) },
+                        title = "锁屏后更换壁纸",
+                        summary = "屏幕锁定后更换为深色模式壁纸（含锁屏界面）"
+                    )
+                }
+            }
+
+            item { Spacer(Modifier.height(72.dp)) }
         }
+    }
     }
 
     // ─── 时间选择器 ───
@@ -317,10 +317,7 @@ fun RuleEditorScreen(
         title = "选择时间",
         startAction = {
             IconButton(onClick = { showTimePicker = false }) {
-                Icon(
-                    imageVector = MiuixIcons.Close,
-                    contentDescription = "取消"
-                )
+                Icon(MiuixIcons.Close, contentDescription = "取消")
             }
         },
         endAction = {
@@ -328,10 +325,7 @@ fun RuleEditorScreen(
                 viewModel.updateFixedTime(LocalTime.of(hourState.intValue, minuteState.intValue))
                 showTimePicker = false
             }) {
-                Icon(
-                    imageVector = MiuixIcons.Ok,
-                    contentDescription = "确认"
-                )
+                Icon(MiuixIcons.Ok, contentDescription = "确认")
             }
         },
         onDismissRequest = { showTimePicker = false }
@@ -365,61 +359,26 @@ fun RuleEditorScreen(
             )
         }
     }
-}
 
-@Composable
-fun WallpaperPickerRow(
-    source: WallpaperSource?,
-    label: String,
-    onPick: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        WallpaperThumbnail(
-            source = source,
-            size = 72.dp
-        )
-        Button(
-            onClick = onPick,
-            modifier = Modifier.weight(1f)
-        ) {
-            Text(
-                when {
-                    source == null -> "选择${label}"
-                    else -> "更换${label}"
-                }
-            )
+    // ─── 构图调整面板 ───
+    WallpaperCropAdjustSheet(
+        show = pendingAdjustUri != null,
+        uri = pendingAdjustUri,
+        slot = pendingAdjustSlot,
+        onDismiss = {
+            pendingAdjustUri = null
+            pendingAdjustSlot = null
+        },
+        onConfirm = { source ->
+            when (pendingAdjustSlot) {
+                WallpaperSlot.DAY -> viewModel.updateDayWallpaper(source)
+                WallpaperSlot.NIGHT -> viewModel.updateNightWallpaper(source)
+                null -> {}
+            }
+            pendingAdjustUri = null
+            pendingAdjustSlot = null
         }
-    }
-}
-
-@Composable
-fun WallpaperPickerPair(
-    daySource: WallpaperSource?,
-    nightSource: WallpaperSource?,
-    onPickDay: () -> Unit,
-    onPickNight: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        WallpaperPickerCard(
-            source = daySource,
-            label = "浅色模式",
-            onClick = onPickDay,
-            modifier = Modifier.weight(1f)
-        )
-        WallpaperPickerCard(
-            source = nightSource,
-            label = "深色模式",
-            onClick = onPickNight,
-            modifier = Modifier.weight(1f)
-        )
-    }
+    )
 }
 
 @Composable
@@ -434,12 +393,35 @@ fun WallpaperPickerCard(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        WallpaperThumbnail(
-            source = source,
-            modifier = Modifier.fillMaxWidth(),
-            size = null,
-            onClick = onClick
-        )
+        if (source == null) {
+            WallpaperThumbnail(
+                source = source,
+                modifier = Modifier.fillMaxWidth(),
+                size = null,
+                onClick = onClick,
+                useTransform = false
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 4.dp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantActions.copy(alpha = 0.18f),
+                        shape = miuixShape(12.dp)
+                    )
+                    .padding(8.dp)
+            ) {
+                WallpaperThumbnail(
+                    source = source,
+                    size = null,
+                    onClick = onClick,
+                    showBorder = false,
+                    showBackground = true,
+                    useTransform = true
+                )
+            }
+        }
         Text(
             text = label,
             style = MiuixTheme.textStyles.body2,
@@ -455,29 +437,59 @@ fun TriggerTypeOption(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    Row(
+    val shape = miuixShape(12.dp)
+
+    BasicComponent(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RadioButton(
-            selected = selected,
-            onClick = null
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MiuixTheme.textStyles.main
-            )
-            Text(
-                text = summary,
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            .clip(shape),
+        insideMargin = PaddingValues(vertical = 12.dp, horizontal = 4.dp),
+        onClick = onClick,
+        startAction = {
+            RadioButton(
+                selected = selected,
+                onClick = null
             )
         }
+    ) {
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.body1,
+            color = MiuixTheme.colorScheme.onSurface
+        )
+        Text(
+            text = summary,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        )
+    }
+}
+
+private fun formatTime(time: LocalTime): String {
+    return "${time.hour.toString().padStart(2, '0')}:${time.minute.toString().padStart(2, '0')}"
+}
+
+private fun formatOffsetLabel(minutes: Int): String {
+    return when {
+        minutes > 0 -> "延后 ${minutes} 分钟"
+        minutes < 0 -> "提前 ${-minutes} 分钟"
+        else -> "准点"
+    }
+}
+
+private fun getDayWallpaperLabel(triggerType: TriggerType): String {
+    return when (triggerType) {
+        TriggerType.DAY_NIGHT -> "日间壁纸"
+        TriggerType.SYSTEM_THEME -> "浅色模式"
+        TriggerType.FIXED_TIME -> "要应用的壁纸"
+    }
+}
+
+private fun getNightWallpaperLabel(triggerType: TriggerType): String {
+    return when (triggerType) {
+        TriggerType.DAY_NIGHT -> "夜间壁纸"
+        TriggerType.SYSTEM_THEME -> "深色模式"
+        TriggerType.FIXED_TIME -> "备用壁纸"
     }
 }
 

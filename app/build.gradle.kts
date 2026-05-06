@@ -33,6 +33,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     lint {
         abortOnError = false
@@ -51,6 +52,10 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation("androidx.compose.material:material-icons-extended:1.7.6")
+    implementation("androidx.compose.foundation:foundation:1.7.6")
+
+    // Haze blur effect
+    implementation("dev.chrisbanes.haze:haze:1.1.0")
 
     // Kotlinx Serialization
     implementation(libs.kotlinx.serialization.json)

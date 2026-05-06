@@ -7,9 +7,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 // ─── HyperOS 生命感美学 · 核心色彩阶梯 ───
 
-// 小米橙 — 核心交互色
-val HyperOrange = Color(0xFFFF6900)
-val HyperOrangeDark = Color(0xFFFF8C42)
+// MIUIX 蓝 — 核心交互色
+val HyperBlue = Color(0xFF3482FF)
+val HyperBlueDark = Color(0xFF277AF7)
 
 // 浅色模式 — 灰白阶梯背景
 val BackgroundLight = Color(0xFFF5F5F5)
@@ -65,14 +65,18 @@ fun WallFlipTheme(
             onSecondaryContainer = OnBackgroundDark,
             secondaryContainerVariant = Color(0xFF2E2E2E),
             onSecondaryContainerVariant = OnSurfaceVariantDark,
-            primary = HyperOrangeDark,
+            primary = HyperBlueDark,
             onPrimary = Color.White,
-            disabledPrimary = Color(0xFF4A2A10),
-            disabledOnPrimary = Color(0xFF8A6A4A),
-            disabledPrimaryButton = Color(0xFF4A2A10),
-            disabledOnPrimaryButton = Color(0xFF8A6A4A),
-            primaryContainer = Color(0xFF4A2A10),
-            onPrimaryContainer = HyperOrangeDark,
+            disabledPrimary = Color(0xFF253E64),
+            disabledOnPrimary = Color(0xFF677993),
+            disabledPrimaryButton = Color(0xFF253E64),
+            disabledOnPrimaryButton = Color(0xFF677893),
+            primaryContainer = Color(0xFF338FE4),
+            onPrimaryContainer = Color.White,
+            secondary = Color(0xFF505050),
+            onSecondary = Color.White,
+            disabledSecondary = Color(0xFF3F3F3F),
+            disabledOnSecondary = Color(0xFF797979),
             error = ErrorDark,
             onError = Color.Black,
             errorContainer = Color(0xFF4A1C1C),
@@ -83,7 +87,7 @@ fun WallFlipTheme(
             outline = Color(0xFF444444),
             dividerLine = Color(0xFF2E2E2E),
             windowDimming = DimDark,
-            sliderKeyPoint = HyperOrangeDark,
+            sliderKeyPoint = HyperBlueDark,
             sliderKeyPointForeground = Color.White,
             sliderBackground = Color(0xFF2E2E2E)
         )
@@ -114,14 +118,18 @@ fun WallFlipTheme(
             onSecondaryContainer = OnBackgroundLight,
             secondaryContainerVariant = Color(0xFFEDEDED),
             onSecondaryContainerVariant = OnSurfaceVariantLight,
-            primary = HyperOrange,
+            primary = HyperBlue,
             onPrimary = Color.White,
-            disabledPrimary = Color(0xFFFFD0B0),
-            disabledOnPrimary = Color(0xFFFFF0E0),
-            disabledPrimaryButton = Color(0xFFFFD0B0),
-            disabledOnPrimaryButton = Color(0xFFFFF0E0),
-            primaryContainer = Color(0xFFFFF0E0),
-            onPrimaryContainer = HyperOrange,
+            disabledPrimary = Color(0xFFB3D4FF),
+            disabledOnPrimary = Color(0xFFE0EEFF),
+            disabledPrimaryButton = Color(0xFFB3D4FF),
+            disabledOnPrimaryButton = Color(0xFFE0EEFF),
+            primaryContainer = Color(0xFFE8F2FF),
+            onPrimaryContainer = Color(0xFF0D47A1),
+            secondary = Color(0xFFE8E8E8),
+            onSecondary = Color(0x61000000),
+            disabledSecondary = Color(0xFFF0F0F0),
+            disabledOnSecondary = Color(0xFFFCFCFC),
             error = ErrorLight,
             onError = Color.White,
             errorContainer = Color(0xFFFFEBEE),
@@ -132,7 +140,7 @@ fun WallFlipTheme(
             outline = Color(0xFFDDDDDD),
             dividerLine = Color(0xFFE8E8E8),
             windowDimming = DimLight,
-            sliderKeyPoint = HyperOrange,
+            sliderKeyPoint = HyperBlue,
             sliderKeyPointForeground = Color.White,
             sliderBackground = Color(0xFFE8E8E8)
         )

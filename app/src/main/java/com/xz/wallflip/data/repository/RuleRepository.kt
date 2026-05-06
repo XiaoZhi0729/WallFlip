@@ -41,7 +41,15 @@ class RuleRepository(private val ruleDao: RuleDao) {
         ruleDao.deleteRuleById(id)
     }
 
+    suspend fun deleteRulesByIds(ids: List<Long>) {
+        ruleDao.deleteRulesByIds(ids)
+    }
+
     suspend fun enableRuleExclusively(ruleId: Long) {
         ruleDao.enableRuleExclusively(ruleId)
+    }
+
+    suspend fun enableRuleExclusivelyWithout(excludeRuleId: Long) {
+        ruleDao.enableRuleExclusivelyWithout(excludeRuleId)
     }
 }

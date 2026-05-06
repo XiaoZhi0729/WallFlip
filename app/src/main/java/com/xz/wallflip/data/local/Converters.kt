@@ -5,15 +5,19 @@ import androidx.room.TypeConverter
 import com.xz.wallflip.data.model.TriggerCondition
 import com.xz.wallflip.data.model.WallpaperRule
 import com.xz.wallflip.data.model.WallpaperSource
+import com.xz.wallflip.data.model.WallpaperTransform
 import java.time.LocalTime
 
 object Converters {
+    private const val DEFAULT_TRANSFORM = "1.0,0.0,0.0,0.0,0.0,0.0"
+
     fun ruleEntityToModel(entity: RuleEntity): WallpaperRule {
         val trigger = when (entity.triggerType) {
             "day_night" -> TriggerCondition.DayNightMode(
                 sunriseOffsetMinutes = entity.sunriseOffsetMinutes,
                 sunsetOffsetMinutes = entity.sunsetOffsetMinutes
             )
+            "system_theme" -> TriggerCondition.SystemThemeMode
             "fixed_time" -> TriggerCondition.FixedTime(
                 time = LocalTime.parse(entity.triggerTime ?: "00:00")
             )
@@ -22,7 +26,9 @@ object Converters {
 
         val dayWallpaper = when (entity.dayWallpaperType) {
             "local" -> WallpaperSource.LocalImage(
-                uri = Uri.parse(entity.dayWallpaperUri ?: "")
+                uri = Uri.parse(entity.dayWallpaperUri ?: ""),
+                portraitTransform = transformFromString(entity.dayWallpaperPortraitTransform),
+                landscapeTransform = transformFromString(entity.dayWallpaperLandscapeTransform)
             )
             "url" -> WallpaperSource.NetworkImage(
                 url = entity.dayWallpaperUri ?: ""
@@ -36,7 +42,9 @@ object Converters {
         val nightWallpaper = entity.nightWallpaperType?.let { type ->
             when (type) {
                 "local" -> WallpaperSource.LocalImage(
-                    uri = Uri.parse(entity.nightWallpaperUri ?: "")
+                    uri = Uri.parse(entity.nightWallpaperUri ?: ""),
+                    portraitTransform = transformFromString(entity.nightWallpaperPortraitTransform),
+                    landscapeTransform = transformFromString(entity.nightWallpaperLandscapeTransform)
                 )
                 "url" -> WallpaperSource.NetworkImage(
                     url = entity.nightWallpaperUri ?: ""
@@ -56,7 +64,8 @@ object Converters {
             dayWallpaper = dayWallpaper,
             nightWallpaper = nightWallpaper,
             sortOrder = entity.sortOrder,
-            createdAt = entity.createdAt
+            createdAt = entity.createdAt,
+            lockScreenChangeEnabled = entity.lockScreenChangeEnabled
         )
     }
 
@@ -65,17 +74,22 @@ object Converters {
             is TriggerCondition.DayNightMode -> {
                 Tuple4("day_night", null, trigger.sunriseOffsetMinutes, trigger.sunsetOffsetMinutes)
             }
+            TriggerCondition.SystemThemeMode -> {
+                Tuple4("system_theme", null, 0, 0)
+            }
             is TriggerCondition.FixedTime -> {
                 Tuple4("fixed_time", trigger.time.toString(), 0, 0)
             }
         }
 
+        val dayTransform = model.dayWallpaper as? WallpaperSource.LocalImage
         val (dayType, dayUri, dayColor) = when (val wp = model.dayWallpaper) {
             is WallpaperSource.LocalImage -> Triple("local", wp.uri.toString(), null)
             is WallpaperSource.NetworkImage -> Triple("url", wp.url, null)
             is WallpaperSource.SolidColor -> Triple("color", null, wp.color)
         }
 
+        val nightTransform = model.nightWallpaper as? WallpaperSource.LocalImage
         val (nightType, nightUri, nightColor) = model.nightWallpaper?.let { wp ->
             when (wp) {
                 is WallpaperSource.LocalImage -> Triple("local", wp.uri.toString(), null)
@@ -95,12 +109,54 @@ object Converters {
             dayWallpaperType = dayType,
             dayWallpaperUri = dayUri,
             dayWallpaperColor = dayColor,
+            dayWallpaperPortraitTransform = dayTransform?.portraitTransform?.toStorageString(),
+            dayWallpaperLandscapeTransform = dayTransform?.landscapeTransform?.toStorageString(),
             nightWallpaperType = nightType,
             nightWallpaperUri = nightUri,
             nightWallpaperColor = nightColor,
+            nightWallpaperPortraitTransform = nightTransform?.portraitTransform?.toStorageString(),
+            nightWallpaperLandscapeTransform = nightTransform?.landscapeTransform?.toStorageString(),
             sortOrder = model.sortOrder,
+            lockScreenChangeEnabled = model.lockScreenChangeEnabled,
             createdAt = model.createdAt
         )
+    }
+
+    fun defaultTransformString(): String = DEFAULT_TRANSFORM
+
+    private fun transformFromString(raw: String?): WallpaperTransform {
+        val parts = raw?.split(",") ?: return WallpaperTransform.Default
+        return when (parts.size) {
+            4 -> WallpaperTransform(
+                scale = parts[0].toFloatOrNull() ?: 1f,
+                offsetX = parts[1].toFloatOrNull() ?: 0f,
+                offsetY = parts[2].toFloatOrNull() ?: 0f,
+                rotationDegrees = parts[3].toFloatOrNull() ?: 0f,
+                blurRadius = 0f,
+                brightness = 0f
+            )
+            5 -> WallpaperTransform(
+                scale = parts[0].toFloatOrNull() ?: 1f,
+                offsetX = parts[1].toFloatOrNull() ?: 0f,
+                offsetY = parts[2].toFloatOrNull() ?: 0f,
+                rotationDegrees = parts[3].toFloatOrNull() ?: 0f,
+                blurRadius = parts[4].toFloatOrNull() ?: 0f,
+                brightness = 0f
+            )
+            6 -> WallpaperTransform(
+                scale = parts[0].toFloatOrNull() ?: 1f,
+                offsetX = parts[1].toFloatOrNull() ?: 0f,
+                offsetY = parts[2].toFloatOrNull() ?: 0f,
+                rotationDegrees = parts[3].toFloatOrNull() ?: 0f,
+                blurRadius = parts[4].toFloatOrNull() ?: 0f,
+                brightness = parts[5].toFloatOrNull() ?: 0f
+            )
+            else -> WallpaperTransform.Default
+        }
+    }
+
+    private fun WallpaperTransform.toStorageString(): String {
+        return "$scale,$offsetX,$offsetY,$rotationDegrees,$blurRadius,$brightness"
     }
 
     private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)

@@ -4,9 +4,14 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.util.Log
+import com.xz.wallflip.data.local.AppDatabase
 import com.xz.wallflip.data.model.TriggerCondition
 import com.xz.wallflip.data.model.WallpaperRule
+import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.data.sunrise.SunriseCalculator
+import com.xz.wallflip.domain.wallpaper.WallpaperSetter
 import com.xz.wallflip.util.LocationHelper
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -16,20 +21,24 @@ import java.time.ZoneId
 class WallpaperScheduler(private val context: Context) {
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
+    companion object {
+        private const val TAG = "WallFlip_Scheduler"
+    }
+
     suspend fun scheduleRule(rule: WallpaperRule, applyImmediately: Boolean = true) {
         if (!rule.enabled) {
             cancelRule(rule)
             return
         }
 
-        // 立即应用当前时段的壁纸
-        if (applyImmediately) {
+        if (applyImmediately && !rule.lockScreenChangeEnabled) {
             applyCurrentWallpaper(rule)
         }
 
         when (val trigger = rule.trigger) {
             is TriggerCondition.FixedTime -> scheduleFixedTime(rule, trigger.time)
             is TriggerCondition.DayNightMode -> scheduleDayNightMode(rule, trigger)
+            TriggerCondition.SystemThemeMode -> Unit
         }
     }
 
@@ -49,7 +58,20 @@ class WallpaperScheduler(private val context: Context) {
                 }
                 wallpaperSetter.setWallpaper(wallpaper)
             }
+            TriggerCondition.SystemThemeMode -> {
+                val wallpaper = if (isSystemInDarkMode()) {
+                    rule.nightWallpaper ?: rule.dayWallpaper
+                } else {
+                    rule.dayWallpaper
+                }
+                wallpaperSetter.setWallpaper(wallpaper)
+            }
         }
+    }
+
+    private fun isSystemInDarkMode(): Boolean {
+        val nightMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return nightMode == Configuration.UI_MODE_NIGHT_YES
     }
 
     private suspend fun isDaytime(trigger: TriggerCondition.DayNightMode): Boolean {
@@ -176,6 +198,36 @@ class WallpaperScheduler(private val context: Context) {
             sunsetDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
             sunsetPendingIntent
         )
+    }
+
+    suspend fun applyLockScreenWallpaper(ruleId: Long): Result<Unit> {
+        Log.i(TAG, "applyLockScreenWallpaper: ruleId=$ruleId")
+
+        val database = AppDatabase.getInstance(context)
+        val repository = RuleRepository(database.ruleDao())
+        val rule = repository.getRuleById(ruleId)
+        if (rule == null) {
+            Log.w(TAG, "applyLockScreenWallpaper: rule $ruleId not found")
+            return Result.failure(IllegalArgumentException("Rule not found: $ruleId"))
+        }
+
+        if (!rule.enabled || !rule.lockScreenChangeEnabled) {
+            Log.i(TAG, "applyLockScreenWallpaper: rule $ruleId skipped (enabled=${rule.enabled}, lockScreen=${rule.lockScreenChangeEnabled})")
+            return Result.success(Unit)
+        }
+
+        val wallpaper = when (val trigger = rule.trigger) {
+            is TriggerCondition.FixedTime -> rule.dayWallpaper
+            is TriggerCondition.DayNightMode -> {
+                if (isDaytime(trigger)) rule.dayWallpaper else rule.nightWallpaper ?: rule.dayWallpaper
+            }
+            TriggerCondition.SystemThemeMode -> {
+                if (isSystemInDarkMode()) rule.nightWallpaper ?: rule.dayWallpaper else rule.dayWallpaper
+            }
+        }
+
+        Log.i(TAG, "applyLockScreenWallpaper: ruleId=$ruleId calling setWallpaper")
+        return WallpaperSetter(context).setWallpaper(wallpaper)
     }
 
     suspend fun rescheduleAllRules(rules: List<WallpaperRule>) {

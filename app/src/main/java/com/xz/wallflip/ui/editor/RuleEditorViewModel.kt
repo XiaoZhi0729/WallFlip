@@ -16,7 +16,7 @@ import java.time.LocalTime
 class RuleEditorViewModel(
     private val repository: RuleRepository,
     private val scheduler: WallpaperScheduler,
-    private val ruleId: Long?
+    val ruleId: Long?
 ) : ViewModel() {
     private val _name = MutableStateFlow("")
     val name: StateFlow<String> = _name.asStateFlow()
@@ -39,6 +39,15 @@ class RuleEditorViewModel(
     private val _nightWallpaper = MutableStateFlow<WallpaperSource?>(null)
     val nightWallpaper: StateFlow<WallpaperSource?> = _nightWallpaper.asStateFlow()
 
+    private var loadedDayWallpaper: WallpaperSource? = null
+    private var loadedNightWallpaper: WallpaperSource? = null
+
+    private val _lockScreenChangeEnabled = MutableStateFlow(false)
+    val lockScreenChangeEnabled: StateFlow<Boolean> = _lockScreenChangeEnabled.asStateFlow()
+
+    private val _saveError = MutableStateFlow<String?>(null)
+    val saveError: StateFlow<String?> = _saveError.asStateFlow()
+
     init {
         if (ruleId != null) {
             loadRule(ruleId)
@@ -51,6 +60,9 @@ class RuleEditorViewModel(
                 _name.value = rule.name
                 _dayWallpaper.value = rule.dayWallpaper
                 _nightWallpaper.value = rule.nightWallpaper
+                loadedDayWallpaper = rule.dayWallpaper
+                loadedNightWallpaper = rule.nightWallpaper
+                _lockScreenChangeEnabled.value = rule.lockScreenChangeEnabled
 
                 when (val trigger = rule.trigger) {
                     is TriggerCondition.FixedTime -> {
@@ -61,6 +73,9 @@ class RuleEditorViewModel(
                         _triggerType.value = TriggerType.DAY_NIGHT
                         _sunriseOffsetMinutes.value = trigger.sunriseOffsetMinutes
                         _sunsetOffsetMinutes.value = trigger.sunsetOffsetMinutes
+                    }
+                    TriggerCondition.SystemThemeMode -> {
+                        _triggerType.value = TriggerType.SYSTEM_THEME
                     }
                 }
             }
@@ -95,47 +110,98 @@ class RuleEditorViewModel(
         _nightWallpaper.value = source
     }
 
+    fun updateLockScreenChangeEnabled(enabled: Boolean) {
+        _lockScreenChangeEnabled.value = enabled
+    }
+
+    fun clearSaveError() {
+        _saveError.value = null
+    }
+
+    private fun resolveWallpaperForSave(
+        current: WallpaperSource?,
+        loaded: WallpaperSource?,
+        latest: WallpaperSource?
+    ): WallpaperSource? {
+        return if (current != loaded) current ?: latest else latest
+    }
+
     fun saveRule(onSuccess: () -> Unit) {
         viewModelScope.launch {
-            val daySource = _dayWallpaper.value ?: return@launch
-
             val trigger = when (_triggerType.value) {
                 TriggerType.FIXED_TIME -> TriggerCondition.FixedTime(_fixedTime.value)
                 TriggerType.DAY_NIGHT -> TriggerCondition.DayNightMode(
                     sunriseOffsetMinutes = _sunriseOffsetMinutes.value,
                     sunsetOffsetMinutes = _sunsetOffsetMinutes.value
                 )
+                TriggerType.SYSTEM_THEME -> TriggerCondition.SystemThemeMode
             }
 
-            val rule = WallpaperRule(
-                id = ruleId ?: 0,
+            if (ruleId == null) {
+                val daySource = _dayWallpaper.value
+                if (daySource == null) {
+                    _saveError.value = "请先选择日间壁纸"
+                    return@launch
+                }
+
+                val rule = WallpaperRule(
+                    id = 0,
+                    name = _name.value.ifBlank { "未命名规则" },
+                    enabled = true,
+                    trigger = trigger,
+                    dayWallpaper = daySource,
+                    nightWallpaper = _nightWallpaper.value,
+                    lockScreenChangeEnabled = _lockScreenChangeEnabled.value
+                )
+
+                val newId = repository.insertRule(rule)
+                // 新建规则：不禁用已有规则，不立即应用，默认之前开启过的规则继续生效
+                repository.enableRuleExclusivelyWithout(newId)
+                onSuccess()
+                return@launch
+            }
+
+            // 编辑已有规则
+            val existingRule = repository.getRuleById(ruleId)
+            if (existingRule == null) {
+                _saveError.value = "规则已被删除"
+                return@launch
+            }
+
+            val daySource = resolveWallpaperForSave(
+                current = _dayWallpaper.value,
+                loaded = loadedDayWallpaper,
+                latest = existingRule.dayWallpaper
+            ) ?: existingRule.dayWallpaper
+            val nightSource = resolveWallpaperForSave(
+                current = _nightWallpaper.value,
+                loaded = loadedNightWallpaper,
+                latest = existingRule.nightWallpaper
+            )
+
+            val rule = existingRule.copy(
                 name = _name.value.ifBlank { "未命名规则" },
                 enabled = true,
                 trigger = trigger,
                 dayWallpaper = daySource,
-                nightWallpaper = _nightWallpaper.value
+                nightWallpaper = nightSource,
+                lockScreenChangeEnabled = _lockScreenChangeEnabled.value
             )
 
-            // 先获取当前启用的规则 ID（用于后续取消闹钟），在 DB 写入之前
             val previouslyEnabledIds = repository.getAllRulesOnce()
                 .filter { it.enabled && it.id != rule.id }
                 .map { it.id to it.trigger }
                 .toList()
 
-            val savedRuleId = if (ruleId == null) {
-                val newId = repository.insertRule(rule)
-                // 原子性禁用其他规则 + 启用新规则
-                repository.enableRuleExclusively(newId)
-                newId
-            } else {
-                repository.updateRule(rule)
-                repository.enableRuleExclusively(ruleId)
-                ruleId
-            }
+            repository.updateRule(rule)
+            _dayWallpaper.value = daySource
+            _nightWallpaper.value = nightSource
+            loadedDayWallpaper = daySource
+            loadedNightWallpaper = nightSource
+            repository.enableRuleExclusively(ruleId)
 
-            // 取消之前被禁用的规则的闹钟
             repository.getAllRulesOnce().forEach { existingRule ->
-                if (existingRule.id != savedRuleId && !existingRule.enabled) {
+                if (existingRule.id != ruleId && !existingRule.enabled) {
                     val wasEnabled = previouslyEnabledIds.any { it.first == existingRule.id }
                     if (wasEnabled) {
                         scheduler.cancelRule(existingRule)
@@ -143,7 +209,7 @@ class RuleEditorViewModel(
                 }
             }
 
-            scheduler.scheduleRule(rule.copy(id = savedRuleId, enabled = true), applyImmediately = true)
+            scheduler.scheduleRule(rule.copy(id = ruleId, enabled = true), applyImmediately = true)
 
             onSuccess()
         }
@@ -152,5 +218,6 @@ class RuleEditorViewModel(
 
 enum class TriggerType {
     DAY_NIGHT,
+    SYSTEM_THEME,
     FIXED_TIME
 }

@@ -35,6 +35,9 @@ abstract class RuleDao {
     @Query("DELETE FROM rules WHERE id = :id")
     abstract suspend fun deleteRuleById(id: Long)
 
+    @Query("DELETE FROM rules WHERE id IN (:ids)")
+    abstract suspend fun deleteRulesByIds(ids: List<Long>)
+
     @Query("UPDATE rules SET enabled = 0 WHERE id != :ruleId")
     abstract suspend fun disableOtherRules(ruleId: Long)
 
@@ -50,5 +53,10 @@ abstract class RuleDao {
         if (ruleId != 0L) {
             enableRule(ruleId)
         }
+    }
+
+    @Transaction
+    open suspend fun enableRuleExclusivelyWithout(excludeRuleId: Long) {
+        disableOtherRules(excludeRuleId)
     }
 }
