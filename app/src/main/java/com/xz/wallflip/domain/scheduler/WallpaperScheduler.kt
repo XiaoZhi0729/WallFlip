@@ -5,7 +5,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.util.Log
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import com.xz.wallflip.data.local.AppDatabase
 import com.xz.wallflip.data.model.TriggerCondition
 import com.xz.wallflip.data.model.WallpaperRule
@@ -17,6 +21,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.util.concurrent.TimeUnit
 
 class WallpaperScheduler(private val context: Context) {
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -25,20 +30,24 @@ class WallpaperScheduler(private val context: Context) {
         private const val TAG = "WallFlip_Scheduler"
     }
 
-    suspend fun scheduleRule(rule: WallpaperRule, applyImmediately: Boolean = true) {
+    suspend fun scheduleRule(rule: WallpaperRule, applyImmediately: Boolean = true): Boolean {
+        cancelRule(rule)
+
         if (!rule.enabled) {
-            cancelRule(rule)
-            return
+            return true
         }
 
         if (applyImmediately && !rule.lockScreenChangeEnabled) {
             applyCurrentWallpaper(rule)
         }
 
-        when (val trigger = rule.trigger) {
-            is TriggerCondition.FixedTime -> scheduleFixedTime(rule, trigger.time)
+        return when (val trigger = rule.trigger) {
+            is TriggerCondition.FixedTime -> {
+                scheduleFixedTime(rule, trigger.time)
+                true
+            }
             is TriggerCondition.DayNightMode -> scheduleDayNightMode(rule, trigger)
-            TriggerCondition.SystemThemeMode -> Unit
+            TriggerCondition.SystemThemeMode -> true
         }
     }
 
@@ -110,6 +119,8 @@ class WallpaperScheduler(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         alarmManager.cancel(nightPendingIntent)
+
+        WorkManager.getInstance(context).cancelUniqueWork("screen_off_wallpaper_${rule.id}")
     }
 
     private fun scheduleFixedTime(rule: WallpaperRule, time: LocalTime) {
@@ -132,6 +143,18 @@ class WallpaperScheduler(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (!alarmManager.canScheduleExactAlarms()) {
+                Log.w(TAG, "scheduleFixedTime: no exact alarm permission for rule ${rule.id}, using inexact")
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+                return
+            }
+        }
+
         alarmManager.setExactAndAllowWhileIdle(
             AlarmManager.RTC_WAKEUP,
             triggerAtMillis,
@@ -139,8 +162,13 @@ class WallpaperScheduler(private val context: Context) {
         )
     }
 
-    private suspend fun scheduleDayNightMode(rule: WallpaperRule, trigger: TriggerCondition.DayNightMode) {
-        val location = LocationHelper.getCurrentLocation(context) ?: return
+    private suspend fun scheduleDayNightMode(rule: WallpaperRule, trigger: TriggerCondition.DayNightMode): Boolean {
+        val location = LocationHelper.getCurrentLocation(context)
+        if (location == null) {
+            Log.w(TAG, "scheduleDayNightMode: no location available for rule ${rule.id}")
+            scheduleDailyUpdateRetry()
+            return false
+        }
 
         val sunTimes = SunriseCalculator.calculate(
             LocalDate.now(),
@@ -170,11 +198,28 @@ class WallpaperScheduler(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        alarmManager.setExactAndAllowWhileIdle(
-            AlarmManager.RTC_WAKEUP,
-            sunriseDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
-            sunrisePendingIntent
-        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (!alarmManager.canScheduleExactAlarms()) {
+                Log.w(TAG, "scheduleDayNightMode: no exact alarm permission for rule ${rule.id}, using inexact")
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    sunriseDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    sunrisePendingIntent
+                )
+            } else {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    sunriseDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    sunrisePendingIntent
+                )
+            }
+        } else {
+            alarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                sunriseDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                sunrisePendingIntent
+            )
+        }
 
         // 调度日落时间（切换到夜间壁纸）
         var sunsetDateTime = LocalDateTime.of(LocalDate.now(), sunsetTime)
@@ -193,10 +238,40 @@ class WallpaperScheduler(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        alarmManager.setExactAndAllowWhileIdle(
-            AlarmManager.RTC_WAKEUP,
-            sunsetDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
-            sunsetPendingIntent
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (!alarmManager.canScheduleExactAlarms()) {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    sunsetDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    sunsetPendingIntent
+                )
+            } else {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    sunsetDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    sunsetPendingIntent
+                )
+            }
+        } else {
+            alarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                sunsetDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                sunsetPendingIntent
+            )
+        }
+
+        return true
+    }
+
+    private fun scheduleDailyUpdateRetry() {
+        val retryRequest = OneTimeWorkRequestBuilder<DailyUpdateWorker>()
+            .setInitialDelay(15, TimeUnit.MINUTES)
+            .build()
+
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "daily_schedule_update_retry",
+            ExistingWorkPolicy.REPLACE,
+            retryRequest
         )
     }
 

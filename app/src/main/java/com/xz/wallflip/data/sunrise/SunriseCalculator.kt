@@ -1,5 +1,6 @@
 package com.xz.wallflip.data.sunrise
 
+import android.util.Log
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -16,6 +17,11 @@ object SunriseCalculator {
     )
 
     fun calculate(date: LocalDate, latitude: Double, longitude: Double): SunTimes {
+        if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
+            Log.w("SunriseCalculator", "Invalid coordinates: lat=$latitude, lon=$longitude")
+            return SunTimes(LocalTime.of(6, 0), LocalTime.of(18, 0))
+        }
+
         val julianDay = calculateJulianDay(date)
         val julianCentury = (julianDay - 2451545.0) / 36525.0
 
@@ -45,12 +51,20 @@ object SunriseCalculator {
 
         val zenith = 90.833
 
-        val hourAngle = Math.toDegrees(
-            acos(
-                (cos(Math.toRadians(zenith)) - sin(Math.toRadians(latitude)) * sin(Math.toRadians(sunDeclination))) /
-                        (cos(Math.toRadians(latitude)) * cos(Math.toRadians(sunDeclination)))
-            )
-        )
+        val cosHourAngleArg = (cos(Math.toRadians(zenith)) - sin(Math.toRadians(latitude)) * sin(Math.toRadians(sunDeclination))) /
+                (cos(Math.toRadians(latitude)) * cos(Math.toRadians(sunDeclination)))
+
+        if (cosHourAngleArg < -1.0) {
+            Log.i("SunriseCalculator", "Polar day detected at lat=$latitude")
+            return SunTimes(LocalTime.of(0, 0), LocalTime.of(23, 59))
+        }
+
+        if (cosHourAngleArg > 1.0) {
+            Log.i("SunriseCalculator", "Polar night detected at lat=$latitude")
+            return SunTimes(LocalTime.of(12, 0), LocalTime.of(12, 0))
+        }
+
+        val hourAngle = Math.toDegrees(acos(cosHourAngleArg))
 
         val sunriseMinutes = 720 - 4 * (longitude + hourAngle) - equationOfTime
         val sunsetMinutes = 720 - 4 * (longitude - hourAngle) - equationOfTime

@@ -23,12 +23,13 @@ class WallpaperSetter(private val context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     suspend fun setWallpaper(source: WallpaperSource): Result<Unit> = withContext(Dispatchers.IO) {
+        var bitmap: Bitmap? = null
         try {
             if (source == getLastSetSource(KEY_LAST_SYSTEM_SOURCE)) {
                 Log.i(TAG, "setWallpaper: skipping duplicate source")
                 return@withContext Result.success(Unit)
             }
-            val bitmap = loadBitmap(source)
+            bitmap = loadBitmap(source)
             Log.i(TAG, "setWallpaper: bitmap ${bitmap.width}x${bitmap.height}, setting home screen")
             wallpaperManager.setBitmap(bitmap)
             saveLastSource(KEY_LAST_SYSTEM_SOURCE, source)
@@ -37,16 +38,19 @@ class WallpaperSetter(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "setWallpaper: failed", e)
             Result.failure(e)
+        } finally {
+            bitmap?.recycle()
         }
     }
 
     suspend fun setWallpaperToBoth(source: WallpaperSource): Result<Unit> = withContext(Dispatchers.IO) {
+        var bitmap: Bitmap? = null
         try {
             if (source == getLastSetSource(KEY_LAST_BOTH_SOURCE)) {
                 Log.i(TAG, "setWallpaperToBoth: skipping duplicate source")
                 return@withContext Result.success(Unit)
             }
-            val bitmap = loadBitmap(source)
+            bitmap = loadBitmap(source)
             Log.i(TAG, "setWallpaperToBoth: bitmap ${bitmap.width}x${bitmap.height}")
 
             coroutineScope {
@@ -68,21 +72,55 @@ class WallpaperSetter(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "setWallpaperToBoth: failed", e)
             Result.failure(e)
+        } finally {
+            bitmap?.recycle()
         }
     }
 
     private fun getLastSetSource(key: String): WallpaperSource? {
         val raw = prefs.getString(key, null) ?: return null
         val parts = raw.split("|", limit = 6)
-        if (parts.size < 2) return null
+
+        if (parts.size < 2) {
+            Log.w(TAG, "getLastSetSource: invalid format, parts.size=${parts.size}")
+            return null
+        }
+
         return when (parts[0]) {
-            "local" -> WallpaperSource.LocalImage(Uri.parse(parts[1]))
-            "url" -> WallpaperSource.NetworkImage(parts[1])
+            "local" -> {
+                val uriString = parts.getOrNull(1)
+                if (uriString.isNullOrBlank()) {
+                    Log.w(TAG, "getLastSetSource: empty URI for local image")
+                    return null
+                }
+                try {
+                    WallpaperSource.LocalImage(Uri.parse(uriString))
+                } catch (e: Exception) {
+                    Log.w(TAG, "getLastSetSource: invalid URI: $uriString", e)
+                    null
+                }
+            }
+            "url" -> {
+                val url = parts.getOrNull(1)
+                if (url.isNullOrBlank()) {
+                    Log.w(TAG, "getLastSetSource: empty URL for network image")
+                    return null
+                }
+                WallpaperSource.NetworkImage(url)
+            }
             "color" -> {
-                val color = parts[1].toIntOrNull() ?: return null
+                val colorString = parts.getOrNull(1)
+                val color = colorString?.toIntOrNull()
+                if (color == null) {
+                    Log.w(TAG, "getLastSetSource: invalid color: $colorString")
+                    return null
+                }
                 WallpaperSource.SolidColor(color)
             }
-            else -> null
+            else -> {
+                Log.w(TAG, "getLastSetSource: unknown type: ${parts[0]}")
+                null
+            }
         }
     }
 
@@ -118,12 +156,16 @@ class WallpaperSetter(private val context: Context) {
             val rawBitmap = result.image.toBitmap()
             val targetWidth = wallpaperManager.desiredMinimumWidth.takeIf { it > 0 } ?: 1080
             val targetHeight = wallpaperManager.desiredMinimumHeight.takeIf { it > 0 } ?: 1920
-            return WallpaperRenderer.renderBitmap(
-                source = rawBitmap,
-                targetWidth = targetWidth,
-                targetHeight = targetHeight,
-                transform = source.portraitTransform
-            )
+            return try {
+                WallpaperRenderer.renderBitmap(
+                    source = rawBitmap,
+                    targetWidth = targetWidth,
+                    targetHeight = targetHeight,
+                    transform = source.portraitTransform
+                )
+            } finally {
+                rawBitmap.recycle()
+            }
         } else {
             throw IllegalStateException("Failed to load local image")
         }

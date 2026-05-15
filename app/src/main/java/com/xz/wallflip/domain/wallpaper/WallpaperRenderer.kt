@@ -40,11 +40,28 @@ object WallpaperRenderer {
         canvas.drawBitmap(source, -source.width / 2f, -source.height / 2f, paint)
         canvas.restore()
 
-        return output
-            .applyBlur(transform.blurRadius)
-            .applyBrightness(transform.brightness.coerceIn(-0.5f, 0.5f))
+        var current = output
+        try {
+            val blurred = current.applyBlur(transform.blurRadius)
+            if (blurred !== current) {
+                current.recycle()
+                current = blurred
+            }
+
+            val adjusted = current.applyBrightness(transform.brightness.coerceIn(-0.5f, 0.5f))
+            if (adjusted !== current) {
+                current.recycle()
+                current = adjusted
+            }
+
+            return current
+        } catch (e: Exception) {
+            current.recycle()
+            throw e
+        }
     }
 
+    // 注意：如果创建新 Bitmap，调用者负责回收原 Bitmap
     private fun Bitmap.applyBlur(radius: Float): Bitmap {
         val safeRadius = radius.roundToInt().coerceIn(0, 100)
         if (safeRadius <= 0) return this
@@ -63,6 +80,7 @@ object WallpaperRenderer {
         return blurred
     }
 
+    // 注意：如果创建新 Bitmap，调用者负责回收原 Bitmap
     private fun Bitmap.applyBrightness(brightness: Float): Bitmap {
         if (brightness == 0f) return this
 
