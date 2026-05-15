@@ -14,6 +14,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.unit.IntSize
 import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -61,6 +65,8 @@ fun BgEffectBackground(
             }
         }
 
+        val backgroundLayer = rememberGraphicsLayer()
+
         key(isOs3Effect) {
             Canvas(
                 modifier = Modifier
@@ -91,12 +97,22 @@ fun BgEffectBackground(
                         start[i] + (end[i] - start[i]) * fraction
                     }
 
-                    painter.updateResolution(size.width, size.height)
-                    painter.updatePresetIfNeeded(drawHeight, size.height, size.width, isDark)
+                    val downscale = 4f
+                    val lowResWidth = (size.width / downscale).coerceAtLeast(1f)
+                    val lowResHeight = (size.height / downscale).coerceAtLeast(1f)
+
+                    painter.updateResolution(lowResWidth, lowResHeight)
+                    painter.updatePresetIfNeeded(drawHeight / downscale, size.height / downscale, size.width / downscale, isDark)
                     painter.updateColors(currentColors)
                     painter.updateAnimTime(animTime())
 
-                    drawRect(painter.brush, alpha = alpha())
+                    backgroundLayer.record(size = IntSize(lowResWidth.toInt(), lowResHeight.toInt())) {
+                        drawRect(painter.brush, alpha = alpha())
+                    }
+
+                    scale(downscale, downscale, androidx.compose.ui.geometry.Offset.Zero) {
+                        drawLayer(backgroundLayer)
+                    }
                 }
             }
         }

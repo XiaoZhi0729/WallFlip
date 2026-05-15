@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
 import com.xz.wallflip.BuildConfig
+import com.xz.wallflip.navigation.path.NavPath
+import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.ui.about.blend.ColorBlendToken
 import com.xz.wallflip.ui.about.effect.BgEffectBackground
 import kotlinx.coroutines.flow.onEach
@@ -94,12 +96,13 @@ import top.yukonga.miuix.kmp.shapes.SmoothRoundedCornerShape
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+import top.yukonga.miuix.kmp.theme.miuixShape
 
 @Composable
 fun AboutPage(
+    nav: NavPath<com.xz.wallflip.navigation.Screen>,
     padding: PaddingValues,
-    onNavigateBack: () -> Unit,
-    onNavigateToLicense: () -> Unit = {},
+    onNavigateToAppIntro: () -> Unit = {}
 ) {
     val topAppBarScrollBehavior = MiuixScrollBehavior()
     val lazyListState = rememberLazyListState()
@@ -189,10 +192,11 @@ fun AboutPage(
             SmallTopAppBar(
                 modifier = Modifier.textureBlur(
                     backdrop = textureState.backdrop,
-                    shape = RoundedCornerShape(0.dp),
+                    shape = miuixShape(0.dp),
                     blurRadius = textureState.blurRadius * topAppBarMaterialAlpha,
                     noiseCoefficient = textureState.noiseCoefficient * topAppBarMaterialAlpha,
                     colors = topAppBarBlurColors,
+                    downscaleFactor = 4,
                     enabled = textureState.blurEnable,
                 ),
                 title = "关于",
@@ -206,7 +210,7 @@ fun AboutPage(
                 defaultWindowInsetsPadding = false,
                 navigationIcon = {
                     BackNavigationIcon(
-                        onClick = onNavigateBack,
+                        onClick = { nav.pop() },
                     )
                 },
             )
@@ -226,7 +230,10 @@ fun AboutPage(
             currentConfigValue = currentConfigValue,
             logoBlend = logoBlend,
             onLogoHeightChanged = { logoHeightPx = it },
-            onNavigateToLicense = onNavigateToLicense,
+            onNavigateToAppIntro = onNavigateToAppIntro,
+            onNavigateToLicense = {
+                nav.push(com.xz.wallflip.navigation.Screen.LicenseDetail, NavTransitionType.SwipeRight)
+            },
         )
     }
 }
@@ -274,6 +281,7 @@ private fun AboutContent(
     currentConfigValue: List<BlendColorEntry>,
     logoBlend: List<BlendColorEntry>,
     onLogoHeightChanged: (Int) -> Unit,
+    onNavigateToAppIntro: () -> Unit,
     onNavigateToLicense: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -379,6 +387,7 @@ private fun AboutContent(
                             blendColors = logoBlend,
                         ),
                         contentBlendMode = ComposeBlendMode.DstIn,
+                        downscaleFactor = 16,
                         enabled = textureState.blurEnable,
                     ),
                 text = "WallFlip",
@@ -471,26 +480,8 @@ private fun AboutContent(
                         ),
                     ) {
                         ArrowPreference(
-                            title = "查看源码",
-                            endActions = {
-                                Text(
-                                    text = "GitHub",
-                                    fontSize = MiuixTheme.textStyles.body2.fontSize,
-                                    color = colorScheme.onSurfaceVariantActions,
-                                )
-                            },
-                            onClick = { uriHandler.openUri("https://github.com/XiaoZhi/WallFlip") },
-                        )
-                        ArrowPreference(
-                            title = "加入群组",
-                            endActions = {
-                                Text(
-                                    text = "Telegram",
-                                    fontSize = MiuixTheme.textStyles.body2.fontSize,
-                                    color = colorScheme.onSurfaceVariantActions,
-                                )
-                            },
-                            onClick = { uriHandler.openUri("https://t.me/YuKongA13579") },
+                            title = "应用简介",
+                            onClick = onNavigateToAppIntro,
                         )
                     }
                     Card(

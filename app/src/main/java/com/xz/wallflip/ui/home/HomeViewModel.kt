@@ -47,11 +47,10 @@ class HomeViewModel(
     fun toggleRuleEnabled(rule: WallpaperRule) {
         viewModelScope.launch {
             if (!rule.enabled) {
-                // 原子性：数据库层面禁用其他规则 + 启用目标规则
+                val currentRules = repository.getAllRulesOnce()
                 repository.enableRuleExclusively(rule.id)
 
-                // 取消被禁用的规则的闹钟
-                _rules.value.forEach { existingRule ->
+                currentRules.forEach { existingRule ->
                     if (existingRule.id != rule.id && existingRule.enabled) {
                         scheduler.cancelRule(existingRule)
                     }
@@ -80,6 +79,25 @@ class HomeViewModel(
     fun enterSelectionMode() {
         _isInSelectionMode.value = true
         _selectedIds.value = emptySet()
+    }
+
+    fun selectRule(ruleId: Long) {
+        _selectedIds.value = _selectedIds.value + ruleId
+    }
+
+    fun selectRuleRange(startIndex: Int, endIndex: Int) {
+        val rulesList = _rules.value
+        if (rulesList.isEmpty()) return
+
+        val minIndex = minOf(startIndex, endIndex).coerceIn(0, rulesList.lastIndex)
+        val maxIndex = maxOf(startIndex, endIndex).coerceIn(0, rulesList.lastIndex)
+
+        val rangeIds = rulesList
+            .subList(minIndex, maxIndex + 1)
+            .map { it.id }
+            .toSet()
+
+        _selectedIds.value = rangeIds
     }
 
     fun toggleSelection(ruleId: Long) {
@@ -119,11 +137,10 @@ class HomeViewModel(
 
     fun reorderRules(orderedRules: List<WallpaperRule>) {
         viewModelScope.launch {
-            orderedRules.forEachIndexed { index, rule ->
-                if (rule.sortOrder != index) {
-                    repository.updateRule(rule.copy(sortOrder = index))
-                }
+            val rulesWithUpdatedOrder = orderedRules.mapIndexed { index, rule ->
+                rule.copy(sortOrder = index)
             }
+            repository.updateRules(rulesWithUpdatedOrder)
         }
     }
 }

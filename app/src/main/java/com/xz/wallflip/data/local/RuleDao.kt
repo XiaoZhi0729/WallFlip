@@ -29,6 +29,11 @@ abstract class RuleDao {
     @Update
     abstract suspend fun updateRule(rule: RuleEntity)
 
+    @Transaction
+    open suspend fun updateRules(rules: List<RuleEntity>) {
+        rules.forEach { updateRule(it) }
+    }
+
     @Delete
     abstract suspend fun deleteRule(rule: RuleEntity)
 
@@ -58,5 +63,21 @@ abstract class RuleDao {
     @Transaction
     open suspend fun enableRuleExclusivelyWithout(excludeRuleId: Long) {
         disableOtherRules(excludeRuleId)
+    }
+
+    @Transaction
+    open suspend fun insertRuleAndEnableExclusively(rule: RuleEntity): Pair<Long, List<RuleEntity>> {
+        val previouslyEnabled = getEnabledRules()
+        val newId = insertRule(rule)
+        enableRuleExclusively(newId)
+        return Pair(newId, previouslyEnabled)
+    }
+
+    @Transaction
+    open suspend fun updateRuleAndEnableExclusively(rule: RuleEntity): List<RuleEntity> {
+        val previouslyEnabled = getEnabledRules().filter { it.id != rule.id }
+        updateRule(rule)
+        enableRuleExclusively(rule.id)
+        return previouslyEnabled
     }
 }

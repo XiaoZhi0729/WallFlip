@@ -154,9 +154,11 @@ class RuleEditorViewModel(
                     lockScreenChangeEnabled = _lockScreenChangeEnabled.value
                 )
 
-                val newId = repository.insertRule(rule)
-                // 新建规则：不禁用已有规则，不立即应用，默认之前开启过的规则继续生效
-                repository.enableRuleExclusivelyWithout(newId)
+                val (newId, previouslyEnabled) = repository.insertRuleAndEnableExclusively(rule)
+
+                previouslyEnabled.forEach { scheduler.cancelRule(it) }
+                scheduler.scheduleRule(rule.copy(id = newId), applyImmediately = true)
+
                 onSuccess()
                 return@launch
             }
@@ -188,27 +190,14 @@ class RuleEditorViewModel(
                 lockScreenChangeEnabled = _lockScreenChangeEnabled.value
             )
 
-            val previouslyEnabledIds = repository.getAllRulesOnce()
-                .filter { it.enabled && it.id != rule.id }
-                .map { it.id to it.trigger }
-                .toList()
+            val previouslyEnabled = repository.updateRuleAndEnableExclusively(rule)
 
-            repository.updateRule(rule)
             _dayWallpaper.value = daySource
             _nightWallpaper.value = nightSource
             loadedDayWallpaper = daySource
             loadedNightWallpaper = nightSource
-            repository.enableRuleExclusively(ruleId)
 
-            repository.getAllRulesOnce().forEach { existingRule ->
-                if (existingRule.id != ruleId && !existingRule.enabled) {
-                    val wasEnabled = previouslyEnabledIds.any { it.first == existingRule.id }
-                    if (wasEnabled) {
-                        scheduler.cancelRule(existingRule)
-                    }
-                }
-            }
-
+            previouslyEnabled.forEach { scheduler.cancelRule(it) }
             scheduler.scheduleRule(rule.copy(id = ruleId, enabled = true), applyImmediately = true)
 
             onSuccess()

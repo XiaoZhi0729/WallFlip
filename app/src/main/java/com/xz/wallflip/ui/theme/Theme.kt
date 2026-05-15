@@ -65,7 +65,7 @@ fun WallFlipTheme(
             onSecondaryContainer = OnBackgroundDark,
             secondaryContainerVariant = Color(0xFF2E2E2E),
             onSecondaryContainerVariant = OnSurfaceVariantDark,
-            primary = HyperBlueDark,
+            primary = HyperBlue,
             onPrimary = Color.White,
             disabledPrimary = Color(0xFF253E64),
             disabledOnPrimary = Color(0xFF677993),
@@ -87,7 +87,7 @@ fun WallFlipTheme(
             outline = Color(0xFF444444),
             dividerLine = Color(0xFF2E2E2E),
             windowDimming = DimDark,
-            sliderKeyPoint = HyperBlueDark,
+            sliderKeyPoint = HyperBlue,
             sliderKeyPointForeground = Color.White,
             sliderBackground = Color(0xFF2E2E2E)
         )
@@ -118,7 +118,7 @@ fun WallFlipTheme(
             onSecondaryContainer = OnBackgroundLight,
             secondaryContainerVariant = Color(0xFFEDEDED),
             onSecondaryContainerVariant = OnSurfaceVariantLight,
-            primary = HyperBlue,
+            primary = HyperBlueDark,
             onPrimary = Color.White,
             disabledPrimary = Color(0xFFB3D4FF),
             disabledOnPrimary = Color(0xFFE0EEFF),
@@ -127,7 +127,7 @@ fun WallFlipTheme(
             primaryContainer = Color(0xFFE8F2FF),
             onPrimaryContainer = Color(0xFF0D47A1),
             secondary = Color(0xFFE8E8E8),
-            onSecondary = Color(0x61000000),
+            onSecondary = Color.White,
             disabledSecondary = Color(0xFFF0F0F0),
             disabledOnSecondary = Color(0xFFFCFCFC),
             error = ErrorLight,
@@ -140,7 +140,7 @@ fun WallFlipTheme(
             outline = Color(0xFFDDDDDD),
             dividerLine = Color(0xFFE8E8E8),
             windowDimming = DimLight,
-            sliderKeyPoint = HyperBlue,
+            sliderKeyPoint = HyperBlueDark,
             sliderKeyPointForeground = Color.White,
             sliderBackground = Color(0xFFE8E8E8)
         )

@@ -28,6 +28,16 @@ class WallpaperScheduler(private val context: Context) {
 
     companion object {
         private const val TAG = "WallFlip_Scheduler"
+        private const val REQUEST_CODE_DAY_BASE = 0
+        private const val REQUEST_CODE_NIGHT_BASE = 1_000_000_000
+
+        private fun getDayRequestCode(ruleId: Long): Int {
+            return (REQUEST_CODE_DAY_BASE + (ruleId % 1_000_000_000)).toInt()
+        }
+
+        private fun getNightRequestCode(ruleId: Long): Int {
+            return (REQUEST_CODE_NIGHT_BASE + (ruleId % 1_000_000_000)).toInt()
+        }
     }
 
     suspend fun scheduleRule(rule: WallpaperRule, applyImmediately: Boolean = true): Boolean {
@@ -104,7 +114,7 @@ class WallpaperScheduler(private val context: Context) {
         val dayIntent = Intent(context, WallpaperReceiver::class.java)
         val dayPendingIntent = PendingIntent.getBroadcast(
             context,
-            rule.id.toInt(),
+            getDayRequestCode(rule.id),
             dayIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -114,7 +124,7 @@ class WallpaperScheduler(private val context: Context) {
         val nightIntent = Intent(context, WallpaperReceiver::class.java)
         val nightPendingIntent = PendingIntent.getBroadcast(
             context,
-            rule.id.toInt() + 100000,
+            getNightRequestCode(rule.id),
             nightIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -138,7 +148,7 @@ class WallpaperScheduler(private val context: Context) {
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,
-            rule.id.toInt(),
+            getDayRequestCode(rule.id),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -193,7 +203,7 @@ class WallpaperScheduler(private val context: Context) {
         }
         val sunrisePendingIntent = PendingIntent.getBroadcast(
             context,
-            rule.id.toInt(),
+            getDayRequestCode(rule.id),
             sunriseIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -233,7 +243,7 @@ class WallpaperScheduler(private val context: Context) {
         }
         val sunsetPendingIntent = PendingIntent.getBroadcast(
             context,
-            rule.id.toInt() + 100000,
+            getNightRequestCode(rule.id),
             sunsetIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

@@ -33,6 +33,10 @@ class RuleRepository(private val ruleDao: RuleDao) {
         ruleDao.updateRule(Converters.ruleModelToEntity(rule))
     }
 
+    suspend fun updateRules(rules: List<WallpaperRule>) {
+        ruleDao.updateRules(rules.map { Converters.ruleModelToEntity(it) })
+    }
+
     suspend fun deleteRule(rule: WallpaperRule) {
         ruleDao.deleteRule(Converters.ruleModelToEntity(rule))
     }
@@ -51,5 +55,15 @@ class RuleRepository(private val ruleDao: RuleDao) {
 
     suspend fun enableRuleExclusivelyWithout(excludeRuleId: Long) {
         ruleDao.enableRuleExclusivelyWithout(excludeRuleId)
+    }
+
+    suspend fun insertRuleAndEnableExclusively(rule: WallpaperRule): Pair<Long, List<WallpaperRule>> {
+        val (newId, previouslyEnabled) = ruleDao.insertRuleAndEnableExclusively(Converters.ruleModelToEntity(rule))
+        return Pair(newId, previouslyEnabled.map { Converters.ruleEntityToModel(it) })
+    }
+
+    suspend fun updateRuleAndEnableExclusively(rule: WallpaperRule): List<WallpaperRule> {
+        val previouslyEnabled = ruleDao.updateRuleAndEnableExclusively(Converters.ruleModelToEntity(rule))
+        return previouslyEnabled.map { Converters.ruleEntityToModel(it) }
     }
 }

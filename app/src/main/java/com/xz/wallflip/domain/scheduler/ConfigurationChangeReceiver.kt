@@ -35,18 +35,15 @@ class ConfigurationChangeReceiver : BroadcastReceiver() {
         @Volatile
         private var registered = false
 
-        fun register(context: Context): ConfigurationChangeReceiver? {
-            if (registered) return null
-            return synchronized(this) {
-                if (registered) return@synchronized null
-                val receiver = ConfigurationChangeReceiver()
-                context.registerReceiver(receiver, IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED))
-                registered = true
-                receiver
-            }
+        fun register(context: Context): ConfigurationChangeReceiver? = synchronized(this) {
+            if (registered) return@synchronized null
+            val receiver = ConfigurationChangeReceiver()
+            context.registerReceiver(receiver, IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED))
+            registered = true
+            receiver
         }
 
-        fun unregister(context: Context, receiver: ConfigurationChangeReceiver) {
+        fun unregister(context: Context, receiver: ConfigurationChangeReceiver) = synchronized(this) {
             try {
                 context.unregisterReceiver(receiver)
                 registered = false

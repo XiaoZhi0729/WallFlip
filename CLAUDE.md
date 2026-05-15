@@ -146,6 +146,21 @@ miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons", version.ref = "miu
 | `md3.Slider` | MIUIX `Slider` |
 | `RoundedCornerShape` / `CircleShape` | `miuixShape()` / `miuixCapsuleShape()` |
 
+### 图标使用约定（强制）
+
+- **禁止使用 Material Icons**（`androidx.compose.material.icons.*`），所有图标必须使用 **MIUIX Icons**（`top.yukonga.miuix.kmp.icon.extended.*`）
+- **粗细统一使用 Regular（中档）**，即 `MiuixIcons.Xxx`（等同于 `MiuixIcons.Regular.Xxx`）
+- 导入方式：`import top.yukonga.miuix.kmp.icon.MiuixIcons` + `import top.yukonga.miuix.kmp.icon.extended.<Name>`
+- 已记录的替换映射：
+
+| Material Icons | MIUIX Icons |
+|---------------|-------------|
+| `Icons.AutoMirrored.Filled.ArrowBack` | `MiuixIcons.Back` |
+| `Icons.Default.Add` | `MiuixIcons.Add` |
+| `Icons.Default.Check` | `MiuixIcons.Ok` |
+| `Icons.Default.Close` | `MiuixIcons.Close` |
+| `Icons.Outlined.Wallpaper` | `MiuixIcons.Photos` |
+
 ### 毛玻璃效果（miuix-blur）
 
 三步使用法：

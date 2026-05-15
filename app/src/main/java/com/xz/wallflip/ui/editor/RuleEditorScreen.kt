@@ -1,9 +1,6 @@
 package com.xz.wallflip.ui.editor
 
-import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -36,10 +33,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.xz.wallflip.data.model.WallpaperSource
+import com.xz.wallflip.navigation.path.NavPath
+import com.xz.wallflip.navigation.transition.NavTransitionType
+import com.xz.wallflip.navigation.ui.NavSharedElement
 import com.xz.wallflip.ui.components.BlurredTopBar
 import com.xz.wallflip.ui.components.WallpaperThumbnail
 import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
-import com.xz.wallflip.util.ImageHelper
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
@@ -63,9 +62,9 @@ import java.time.LocalTime
 
 @Composable
 fun RuleEditorScreen(
-    viewModel: RuleEditorViewModel,
-    onNavigateToWallpaperEditor: (initialPage: Int) -> Unit,
-    onNavigateBack: () -> Unit
+    screen: com.xz.wallflip.navigation.Screen.RuleEditor,
+    nav: NavPath<com.xz.wallflip.navigation.Screen>,
+    viewModel: RuleEditorViewModel
 ) {
     val name by viewModel.name.collectAsState()
     val triggerType by viewModel.triggerType.collectAsState()
@@ -79,9 +78,6 @@ fun RuleEditorScreen(
 
     val context = LocalContext.current
     var showTimePicker by remember { mutableStateOf(false) }
-    var selectingWallpaperFor by remember { mutableStateOf<WallpaperSlot?>(null) }
-    var pendingAdjustUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingAdjustSlot by remember { mutableStateOf<WallpaperSlot?>(null) }
 
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberTopBarBlurBackdrop()
@@ -93,19 +89,6 @@ fun RuleEditorScreen(
         }
     }
 
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        uri?.let {
-            val permanentUri = ImageHelper.copyImageToInternalStorage(context, it)
-            permanentUri?.let { savedUri ->
-                pendingAdjustUri = savedUri
-                pendingAdjustSlot = selectingWallpaperFor
-            }
-        }
-        selectingWallpaperFor = null
-    }
-
     Scaffold(
         topBar = {
             BlurredTopBar(backdrop = backdrop) {
@@ -114,12 +97,12 @@ fun RuleEditorScreen(
                 color = androidx.compose.ui.graphics.Color.Transparent,
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = { nav.pop() }) {
                         Icon(MiuixIcons.Back, contentDescription = "返回")
                     }
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.saveRule(onNavigateBack) }) {
+                    IconButton(onClick = { viewModel.saveRule { nav.pop() } }) {
                         Icon(MiuixIcons.Ok, contentDescription = "保存")
                     }
                 }
@@ -136,7 +119,7 @@ fun RuleEditorScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
                     .padding(bottom = paddingValues.calculateBottomPadding()),
                 contentPadding = PaddingValues(top = paddingValues.calculateTopPadding()),
                 verticalArrangement = Arrangement.spacedBy(0.dp)
@@ -150,18 +133,45 @@ fun RuleEditorScreen(
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    WallpaperPickerCard(
-                        source = dayWallpaper,
-                        label = getDayWallpaperLabel(triggerType),
-                        onClick = { onNavigateToWallpaperEditor(0) },
+                    val sharedKeyDay = "wallpaper_picker_day_${viewModel.ruleId ?: "new"}"
+                    NavSharedElement(
+                        key = sharedKeyDay,
+                        cornerRadius = 12.dp,
                         modifier = Modifier.weight(1f)
-                    )
-                    WallpaperPickerCard(
-                        source = nightWallpaper,
-                        label = getNightWallpaperLabel(triggerType),
-                        onClick = { onNavigateToWallpaperEditor(1) },
+                    ) {
+                        WallpaperPickerCard(
+                            source = dayWallpaper,
+                            label = getDayWallpaperLabel(triggerType),
+                            onClick = {
+                                nav.push(
+                                    item = com.xz.wallflip.navigation.Screen.WallpaperDualCropEditor(viewModel.ruleId, 0),
+                                    type = NavTransitionType.Zoom,
+                                    sharedKey = sharedKeyDay
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    val sharedKeyNight = "wallpaper_picker_night_${viewModel.ruleId ?: "new"}"
+                    NavSharedElement(
+                        key = sharedKeyNight,
+                        cornerRadius = 12.dp,
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        WallpaperPickerCard(
+                            source = nightWallpaper,
+                            label = getNightWallpaperLabel(triggerType),
+                            onClick = {
+                                nav.push(
+                                    item = com.xz.wallflip.navigation.Screen.WallpaperDualCropEditor(viewModel.ruleId, 1),
+                                    type = NavTransitionType.Zoom,
+                                    sharedKey = sharedKeyNight
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
 
@@ -306,11 +316,16 @@ fun RuleEditorScreen(
             item { Spacer(Modifier.height(72.dp)) }
         }
     }
-    }
+}
 
     // ─── 时间选择器 ───
     val hourState = remember { mutableIntStateOf(fixedTime.hour) }
     val minuteState = remember { mutableIntStateOf(fixedTime.minute) }
+
+    LaunchedEffect(fixedTime) {
+        hourState.intValue = fixedTime.hour
+        minuteState.intValue = fixedTime.minute
+    }
 
     WindowBottomSheet(
         show = showTimePicker,
@@ -360,25 +375,6 @@ fun RuleEditorScreen(
         }
     }
 
-    // ─── 构图调整面板 ───
-    WallpaperCropAdjustSheet(
-        show = pendingAdjustUri != null,
-        uri = pendingAdjustUri,
-        slot = pendingAdjustSlot,
-        onDismiss = {
-            pendingAdjustUri = null
-            pendingAdjustSlot = null
-        },
-        onConfirm = { source ->
-            when (pendingAdjustSlot) {
-                WallpaperSlot.DAY -> viewModel.updateDayWallpaper(source)
-                WallpaperSlot.NIGHT -> viewModel.updateNightWallpaper(source)
-                null -> {}
-            }
-            pendingAdjustUri = null
-            pendingAdjustSlot = null
-        }
-    )
 }
 
 @Composable

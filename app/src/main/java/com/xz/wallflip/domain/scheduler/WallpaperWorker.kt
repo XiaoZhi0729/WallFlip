@@ -25,7 +25,6 @@ class WallpaperWorker(
         val rule = repository.getRuleById(ruleId) ?: return Result.failure()
         if (!rule.enabled) return Result.success()
 
-        // 根据日夜选择壁纸
         val wallpaper = if (isDay) {
             rule.dayWallpaper
         } else {
@@ -34,7 +33,8 @@ class WallpaperWorker(
 
         val result = wallpaperSetter.setWallpaper(wallpaper)
         return if (result.isSuccess) {
-            Result.success()
+            val scheduled = WallpaperScheduler(applicationContext).scheduleRule(rule, applyImmediately = false)
+            if (scheduled) Result.success() else Result.retry()
         } else {
             Result.retry()
         }

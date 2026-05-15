@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.size
 import coil3.compose.AsyncImage
 import com.xz.wallflip.data.model.WallpaperTransform
+import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.util.ImageHelper
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -78,6 +79,7 @@ import top.yukonga.miuix.kmp.shapes.AbsoluteSmoothUnevenRoundedCornerShape
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixCapsuleShape
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
+import com.xz.wallflip.ui.theme.WallFlipTheme
 
 private const val MinWallpaperScale = 1f
 private const val MaxWallpaperScale = 5f
@@ -93,176 +95,183 @@ private val BlurLevels = listOf(0f, 6f, 12f, 18f, 24f)
 
 @Composable
 fun WallpaperDualCropEditor(
+    nav: NavPath<com.xz.wallflip.navigation.Screen>,
     viewModel: WallpaperDualCropViewModel,
-    initialPage: Int,
-    onNavigateBack: () -> Unit
+    initialPage: Int
 ) {
-    val dayState by viewModel.dayEditState.collectAsState()
-    val nightState by viewModel.nightEditState.collectAsState()
+    WallFlipTheme(darkTheme = true) {
+        val dayState by viewModel.dayEditState.collectAsState()
+        val nightState by viewModel.nightEditState.collectAsState()
 
-    val isDayPage = initialPage == 0
-    val currentState = if (isDayPage) dayState else nightState
-    val hasWallpaper = currentState.uri != null
-    val modeTitle = if (isDayPage) "浅色模式" else "深色模式"
-    val context = LocalContext.current
-    var showEffectSheet by remember { mutableStateOf(false) }
-    val panelAlpha by animateFloatAsState(
-        targetValue = if (showEffectSheet) 0f else 1f,
-        label = "editorControlAlpha"
-    )
-    val previewOffsetY by animateFloatAsState(
-        targetValue = if (showEffectSheet) PreviewOffsetWithSheet.value else PreviewOffsetNormal.value,
-        label = "wallpaperPreviewOffsetY"
-    )
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        uri?.let {
-            val savedUri = ImageHelper.copyImageToInternalStorage(context, it) ?: it
-            if (isDayPage) {
-                viewModel.replaceDayImage(savedUri)
-            } else {
-                viewModel.replaceNightImage(savedUri)
+        val isDayPage = initialPage == 0
+        val currentState = if (isDayPage) dayState else nightState
+        val hasWallpaper = currentState.uri != null
+        val modeTitle = if (isDayPage) "浅色模式" else "深色模式"
+        val context = LocalContext.current
+        var showEffectSheet by remember { mutableStateOf(false) }
+        val panelAlpha by animateFloatAsState(
+            targetValue = if (showEffectSheet) 0f else 1f,
+            label = "editorControlAlpha"
+        )
+        val previewOffsetY by animateFloatAsState(
+            targetValue = if (showEffectSheet) PreviewOffsetWithSheet.value else PreviewOffsetNormal.value,
+            label = "wallpaperPreviewOffsetY"
+        )
+        val imagePickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.GetContent()
+        ) { uri ->
+            uri?.let {
+                val savedUri = ImageHelper.copyImageToInternalStorage(context, it) ?: it
+                if (isDayPage) {
+                    viewModel.replaceDayImage(savedUri)
+                } else {
+                    viewModel.replaceNightImage(savedUri)
+                }
             }
         }
-    }
-    val scope = rememberCoroutineScope()
-    var previewTopPx by remember { mutableIntStateOf(0) }
-    var topButtonTextBottomPx by remember { mutableIntStateOf(0) }
-    var titleHeightPx by remember { mutableIntStateOf(0) }
-    val fallbackTitleTopPx = with(LocalDensity.current) { 92.dp.roundToPx() }
-    val cornerRadiusDp = 28.dp
-    val smoothRounding = MiuixTheme.smoothRounding
-    val screenShape = remember(cornerRadiusDp, smoothRounding) {
-        if (smoothRounding) {
-            AbsoluteSmoothUnevenRoundedCornerShape(
-                topLeft = cornerRadiusDp,
-                topRight = cornerRadiusDp,
-                bottomLeft = cornerRadiusDp,
-                bottomRight = cornerRadiusDp
-            )
-        } else {
-            AbsoluteRoundedCornerShape(cornerRadiusDp)
+        val scope = rememberCoroutineScope()
+        var previewTopPx by remember { mutableIntStateOf(0) }
+        var topButtonTextBottomPx by remember { mutableIntStateOf(0) }
+        var titleHeightPx by remember { mutableIntStateOf(0) }
+        val fallbackTitleTopPx = with(LocalDensity.current) { 92.dp.roundToPx() }
+        val cornerRadiusDp = 28.dp
+        val smoothRounding = MiuixTheme.smoothRounding
+        val screenShape = remember(cornerRadiusDp, smoothRounding) {
+            if (smoothRounding) {
+                AbsoluteSmoothUnevenRoundedCornerShape(
+                    topLeft = cornerRadiusDp,
+                    topRight = cornerRadiusDp,
+                    bottomLeft = cornerRadiusDp,
+                    bottomRight = cornerRadiusDp
+                )
+            } else {
+                AbsoluteRoundedCornerShape(cornerRadiusDp)
+            }
         }
-    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF151515))
-    ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.72f)
-                .aspectRatio(9f / 19.5f)
-                .align(Alignment.Center)
-                .offset(y = previewOffsetY.dp)
-                .onGloballyPositioned {
-                    previewTopPx = it.positionInRoot().y.roundToInt()
-                }
-                .clip(screenShape)
-                .background(Color(0xFF2A2A2A))
+                .fillMaxSize()
+                .background(MiuixTheme.colorScheme.background)
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
         ) {
-            TransformableWallpaperPreview(
-                uri = currentState.uri,
-                transform = currentState.transform,
-                onTransformChange = {
-                    if (isDayPage) {
-                        viewModel.updateDayTransform(it)
-                    } else {
-                        viewModel.updateNightTransform(it)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.72f)
+                    .aspectRatio(9f / 19.5f)
+                    .align(Alignment.Center)
+                    .offset(y = previewOffsetY.dp)
+                    .onGloballyPositioned {
+                        previewTopPx = it.positionInRoot().y.roundToInt()
                     }
-                },
-                modifier = Modifier.fillMaxSize()
+                    .clip(screenShape)
+                    .background(MiuixTheme.colorScheme.surfaceContainer)
+            ) {
+                TransformableWallpaperPreview(
+                    uri = currentState.uri,
+                    transform = currentState.transform,
+                    onTransformChange = {
+                        if (isDayPage) {
+                            viewModel.updateDayTransform(it)
+                        } else {
+                            viewModel.updateNightTransform(it)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Text(
+                text = modeTitle,
+                color = Color.White,
+                style = MiuixTheme.textStyles.title4,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset {
+                        val top = if (previewTopPx > topButtonTextBottomPx) {
+                            topButtonTextBottomPx + (previewTopPx - topButtonTextBottomPx - titleHeightPx) / 2
+                        } else {
+                            fallbackTitleTopPx
+                        }
+                        IntOffset(0, top.coerceAtLeast(0))
+                    }
+                    .alpha(panelAlpha)
+                    .onGloballyPositioned {
+                        titleHeightPx = it.size.height
+                    }
             )
-        }
 
-        Text(
-            text = modeTitle,
-            color = Color.White,
-            style = MiuixTheme.textStyles.title4,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset {
-                    val top = if (previewTopPx > topButtonTextBottomPx) {
-                        topButtonTextBottomPx + (previewTopPx - topButtonTextBottomPx - titleHeightPx) / 2
-                    } else {
-                        fallbackTitleTopPx
-                    }
-                    IntOffset(0, top.coerceAtLeast(0))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
+                    .align(Alignment.TopCenter)
+                    .alpha(panelAlpha),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EditorChip(
+                        text = "取消",
+                        onClick = { nav.pop() },
+                        onTextBottomPositioned = { topButtonTextBottomPx = it }
+                    )
+                    EditorChip(
+                        text = "应用",
+                        backgroundColor = if (hasWallpaper) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceVariant,
+                        onTextBottomPositioned = {
+                            topButtonTextBottomPx = maxOf(topButtonTextBottomPx, it)
+                        },
+                        onClick = {
+                            scope.launch {
+                                viewModel.saveChanges()
+                                nav.pop()
+                            }
+                        }
+                    )
                 }
-                .alpha(panelAlpha)
-                .onGloballyPositioned {
-                    titleHeightPx = it.size.height
-                }
-        )
+            }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 4.dp)
-                .align(Alignment.TopCenter)
-                .alpha(panelAlpha),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .alpha(panelAlpha),
+                horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                EditorChip(
-                    text = "取消",
-                    onClick = onNavigateBack,
-                    onTextBottomPositioned = { topButtonTextBottomPx = it }
+                CompactActionButton(
+                    icon = MiuixIcons.Photos,
+                    label = "壁纸",
+                    onClick = { imagePickerLauncher.launch("image/*") }
                 )
-                EditorChip(
-                    text = "应用",
-                    backgroundColor = if (hasWallpaper) MiuixTheme.colorScheme.primary else Color(0xFF3E3E3E),
-                    onTextBottomPositioned = {
-                        topButtonTextBottomPx = maxOf(topButtonTextBottomPx, it)
-                    },
-                    onClick = {
-                        scope.launch {
-                            viewModel.saveChanges()
-                            onNavigateBack()
-                        }
-                    }
+                CompactActionButton(
+                    icon = MiuixIcons.Album,
+                    label = "效果",
+                    onClick = { showEffectSheet = true }
                 )
             }
         }
 
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp)
-                .alpha(panelAlpha),
-            horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CompactActionButton(
-                icon = MiuixIcons.Photos,
-                label = "壁纸",
-                onClick = { imagePickerLauncher.launch("image/*") }
-            )
-            CompactActionButton(
-                icon = MiuixIcons.Album,
-                label = "效果",
-                onClick = { showEffectSheet = true }
-            )
-        }
+        EffectSheet(
+            show = showEffectSheet,
+            transform = currentState.transform,
+            onDismiss = { showEffectSheet = false },
+            onBrightnessChange = { viewModel.updateBrightness(initialPage, it) },
+            onBlurChange = { viewModel.updateBlurLevel(initialPage, it) }
+        )
     }
-
-    EffectSheet(
-        show = showEffectSheet,
-        transform = currentState.transform,
-        onDismiss = { showEffectSheet = false },
-        onBrightnessChange = { viewModel.updateBrightness(initialPage, it) },
-        onBlurChange = { viewModel.updateBlurLevel(initialPage, it) }
-    )
 }
 
 @Composable
@@ -351,14 +360,17 @@ private fun EditorChip(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    backgroundColor: Color = Color(0xFF3E3E3E),
+    backgroundColor: Color = MiuixTheme.colorScheme.surfaceVariant,
     onTextBottomPositioned: (Int) -> Unit = {}
 ) {
     Box(
         modifier = modifier
             .clip(miuixCapsuleShape())
             .background(backgroundColor)
-            .clickable(onClick = onClick)
+            .clickable(
+                onClick = onClick,
+                role = androidx.compose.ui.semantics.Role.Button
+            )
             .padding(horizontal = 28.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -390,25 +402,24 @@ private fun CompactActionButton(
             modifier = Modifier
                 .size(BottomButtonDiameter)
                 .clip(CircleShape)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0xFF5F5F5F), Color(0xFF4B4B4B))
-                    )
+                .background(MiuixTheme.colorScheme.surfaceVariant)
+                .clickable(
+                    onClick = onClick,
+                    role = androidx.compose.ui.semantics.Role.Button
                 )
-                .clickable(onClick = onClick)
                 .padding(0.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = Color.White,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                 modifier = Modifier.size(BottomButtonIconSize)
             )
         }
         Text(
             text = label,
-            color = Color(0xFFB8B8B8),
+            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
             style = MiuixTheme.textStyles.body2.copy(fontSize = 12.sp)
         )
     }

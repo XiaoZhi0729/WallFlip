@@ -10,11 +10,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.remember
 import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
-import com.xz.wallflip.navigation.Screen
 import com.xz.wallflip.navigation.WallFlipNavigation
 import com.xz.wallflip.ui.theme.WallFlipTheme
 import com.xz.wallflip.util.PermissionHelper
@@ -44,9 +41,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             WallFlipTheme {
-                val backStack = remember { mutableStateListOf<Screen>(Screen.Home) }
                 WallFlipNavigation(
-                    backStack = backStack,
                     repository = repository,
                     scheduler = scheduler
                 )

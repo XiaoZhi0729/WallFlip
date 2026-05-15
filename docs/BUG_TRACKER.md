@@ -1,8 +1,8 @@
 WallFlip Bug 修复计划（按 t0123 优先级排序）
 
-修复进度: 4/33 已修复 (2026-05-15)
+修复进度: 13/33 已修复 (2026-05-15)
 - ✅ t0 级别: 4/4 已修复
-- ⏳ t1 级别: 0/9 待修复
+- ✅ t1 级别: 9/9 已修复
 - ⏳ t2 级别: 0/12 待修复
 - ⏳ t3 级别: 0/8 待修复
 
@@ -155,7 +155,7 @@ val parts = raw.split("|", limit = 6)
  ---
 t1 级别（高优先级 - 影响核心功能）
 
-Bug #5: HomeViewModel 竞态条件
+Bug #5: HomeViewModel 竞态条件 ✅ 已修复 (2026-05-15)
 
 文件: app/src/main/java/com/xz/wallflip/ui/home/HomeViewModel.kt
 位置: 第 47-66 行（toggleRuleEnabled）
@@ -189,7 +189,7 @@ repository.enableRuleExclusively(rule.id)
 }
 
  ---
-Bug #6 & #7: RuleEditorViewModel 状态不一致
+Bug #6 & #7: RuleEditorViewModel 状态不一致 ✅ 已修复 (2026-05-15)
 
 文件: app/src/main/java/com/xz/wallflip/ui/editor/RuleEditorViewModel.kt
 位置: 第 157-167 行（新建规则）、第 197-216 行（编辑规则）
@@ -220,7 +220,7 @@ return previouslyEnabled
 }
 
  ---
-Bug #8 & #9: ScreenOffReceiver 和 ConfigurationChangeReceiver 双重检查锁定缺陷
+Bug #8 & #9: ScreenOffReceiver 和 ConfigurationChangeReceiver 双重检查锁定缺陷 ✅ 已修复 (2026-05-15)
 
 文件:
 - app/src/main/java/com/xz/wallflip/domain/scheduler/ScreenOffReceiver.kt (第 94-116 行)
@@ -232,6 +232,7 @@ Bug #8 & #9: ScreenOffReceiver 和 ConfigurationChangeReceiver 双重检查锁�
 - 可能注册多个 receiver 实例，导致内存泄漏
 
 修复方案:
+移除双重检查锁定，将所有检查和注册逻辑放在 synchronized 块内，unregister 也使用 synchronized 保护
 使用 AtomicReference 替代 @Volatile Boolean，并将所有检查和注册逻辑放在 synchronized 块内
 
 代码示例:
@@ -255,7 +256,7 @@ private val instance = AtomicReference<ScreenOffReceiver?>(null)
 }
 
  ---
-Bug #10: RuleEditorScreen 时间选择器状态管理错误
+Bug #10: RuleEditorScreen 时间选择器状态管理错误 ✅ 已修复 (2026-05-15)
 
 文件: app/src/main/java/com/xz/wallflip/ui/editor/RuleEditorScreen.kt
 位置: 第 322-323 行
@@ -277,7 +278,7 @@ minuteState.intValue = fixedTime.minute
 }
 
  ---
-Bug #11: PendingIntent 请求码冲突
+Bug #11: PendingIntent 请求码冲突 ✅ 已修复 (2026-05-15)
 
 文件: app/src/main/java/com/xz/wallflip/domain/scheduler/WallpaperScheduler.kt
 位置: 第 104-120 行、第 193-238 行
@@ -287,7 +288,7 @@ Bug #11: PendingIntent 请求码冲突
 - 如果规则 ID 相差 100000（如 ID=1 和 ID=100001），会冲突
 
 修复方案:
-使用不同的基数避免冲突
+使用不同的基数避免冲突，REQUEST_CODE_DAY_BASE = 0，REQUEST_CODE_NIGHT_BASE = 1_000_000_000
 
 代码示例:
 companion object {
@@ -304,7 +305,7 @@ private const val REQUEST_CODE_NIGHT_BASE = 1_000_000_000
 }
 
  ---
-Bug #12: ScreenOffReceiver goAsync() 超时风险
+Bug #12: ScreenOffReceiver goAsync() 超时风险 ✅ 已修复 (2026-05-15)
 
 文件: app/src/main/java/com/xz/wallflip/domain/scheduler/ScreenOffReceiver.kt
 位置: 第 32-73 行
@@ -333,7 +334,7 @@ pendingResult.finish()
 }
 
  ---
-Bug #13: 位置权限后台使用风险
+Bug #13: 位置权限后台使用风险 ✅ 已修复 (2026-05-15)
 
 文件: app/src/main/java/com/xz/wallflip/domain/scheduler/WallpaperScheduler.kt
 位置: 第 164-170 行（scheduleDayNightMode）
@@ -343,9 +344,7 @@ Bug #13: 位置权限后台使用风险
 - 如果用户只授予"使用时允许"权限，后台获取位置会失败
 
 修复方案:
-1. 检查位置权限类型
-2. 如果是"使用时允许"，使用缓存位置或降级到系统主题模式
-3. 在 UI 中提示用户授予"始终允许"权限
+在 LocationHelper 中添加后台位置权限检查，如果没有后台权限则只使用缓存位置，不尝试获取新位置
 
  ---
 t2 级别（中优先级 - 影响用户体验）

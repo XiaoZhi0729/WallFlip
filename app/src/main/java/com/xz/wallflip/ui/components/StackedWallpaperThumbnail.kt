@@ -9,13 +9,13 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -27,13 +27,14 @@ import androidx.compose.ui.unit.dp
 import com.xz.wallflip.data.model.WallpaperSource
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.theme.miuixShape
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-private val CardShape = RoundedCornerShape(8.dp)
+private val CardCornerRadius = 8.dp
 
 @Composable
 fun StackedWallpaperThumbnail(
@@ -45,6 +46,7 @@ fun StackedWallpaperThumbnail(
 ) {
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
+    val cardShape = miuixShape(CardCornerRadius)
 
     val sources = remember(daySource, nightSource) {
         listOfNotNull(daySource, nightSource)
@@ -57,8 +59,8 @@ fun StackedWallpaperThumbnail(
     if (sources.size == 1) {
         Box(
             modifier = Modifier
-                .shadow(elevation = 8.dp, shape = CardShape)
-                .clip(CardShape)
+                .shadow(elevation = 8.dp, shape = cardShape)
+                .clip(cardShape)
         ) {
             WallpaperThumbnail(source = sources[0], size = size, showBorder = false, showBackground = false)
         }
@@ -125,8 +127,8 @@ fun StackedWallpaperThumbnail(
                     scaleY = fbScale
                     alpha  = fbFrac
                 }
-                .border(0.5.dp, borderColor, CardShape)
-                .clip(CardShape)
+                .border(0.5.dp, borderColor, miuixShape(CardCornerRadius))
+                .clip(miuixShape(CardCornerRadius))
         ) {
             WallpaperThumbnail(source = sources[idx(2)], size = size, showBorder = false, showBackground = false)
         }
@@ -143,7 +145,7 @@ fun StackedWallpaperThumbnail(
                     scaleX = bScale
                     scaleY = bScale
                     shadowElevation = bElevation
-                    shape = CardShape
+                    shape = cardShape
                     clip = true
                 }
         ) {
@@ -157,9 +159,9 @@ fun StackedWallpaperThumbnail(
         Box(
             modifier = Modifier
                 .offset { IntOffset(0, fTranslY) }
-                .shadow(elevation = 14.dp, shape = CardShape)
+                .shadow(elevation = 14.dp, shape = miuixShape(CardCornerRadius))
                 .graphicsLayer { alpha = fAlpha }
-                .clip(CardShape)
+                .clip(miuixShape(CardCornerRadius))
         ) {
             WallpaperThumbnail(source = sources[idx(0)], size = size, showBorder = false, showBackground = false)
         }

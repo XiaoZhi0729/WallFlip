@@ -15,7 +15,7 @@ private const val MinBrightness = -0.5f
 private const val MaxBrightness = 0.5f
 private val BlurLevels = floatArrayOf(0f, 6f, 12f, 18f, 24f)
 
-class WallpaperDualCropViewModel private constructor(
+class WallpaperDualCropViewModel(
     private val repository: RuleRepository?,
     private val ruleId: Long?,
     private val draftRuleViewModel: RuleEditorViewModel?

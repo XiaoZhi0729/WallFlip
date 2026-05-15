@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.xz.wallflip.BuildConfig
 import com.xz.wallflip.data.preferences.AppPreferences
+import com.xz.wallflip.navigation.path.NavPath
+import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.ui.components.BlurredTopBar
 import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
@@ -43,8 +45,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun SettingsScreen(
-    onNavigateBack: () -> Unit,
-    onNavigateToAbout: () -> Unit
+    nav: NavPath<com.xz.wallflip.navigation.Screen>
 ) {
     val context = LocalContext.current
     val backdrop = rememberTopBarBlurBackdrop()
@@ -56,7 +57,7 @@ fun SettingsScreen(
                 title = "设置",
                 color = androidx.compose.ui.graphics.Color.Transparent,
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = { nav.pop() }) {
                         Icon(MiuixIcons.Back, contentDescription = "返回")
                     }
                 }
@@ -182,7 +183,9 @@ fun SettingsScreen(
                     ArrowPreference(
                         title = "WallFlip",
                         summary = "版本 ${BuildConfig.VERSION_NAME}",
-                        onClick = onNavigateToAbout
+                        onClick = {
+                            nav.push(com.xz.wallflip.navigation.Screen.About, NavTransitionType.SwipeRight)
+                        }
                     )
                 }
             }

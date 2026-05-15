@@ -17,10 +17,17 @@ class DailyUpdateWorker(
         val scheduler = WallpaperScheduler(applicationContext)
 
         val rules = repository.getEnabledRules()
+        var allScheduled = true
         rules.forEach { rule ->
-            scheduler.scheduleRule(rule, applyImmediately = true)
+            if (!scheduler.scheduleRule(rule, applyImmediately = true)) {
+                allScheduled = false
+            }
         }
 
-        return Result.success()
+        return if (allScheduled) {
+            Result.success()
+        } else {
+            Result.retry()
+        }
     }
 }

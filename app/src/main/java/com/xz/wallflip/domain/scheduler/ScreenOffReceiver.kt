@@ -16,6 +16,7 @@ import com.xz.wallflip.data.repository.RuleRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.TimeUnit
 
 class ScreenOffReceiver : BroadcastReceiver() {
@@ -32,18 +33,22 @@ class ScreenOffReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val database = AppDatabase.getInstance(context)
-                val repository = RuleRepository(database.ruleDao())
-                val rules = repository.getEnabledRules()
-                val workManager = WorkManager.getInstance(context)
-                var cancelledCount = 0
-                rules.forEach { rule ->
-                    if (rule.lockScreenChangeEnabled) {
-                        workManager.cancelUniqueWork("screen_off_wallpaper_${rule.id}")
-                        cancelledCount++
+                withTimeout(8000L) {
+                    val database = AppDatabase.getInstance(context)
+                    val repository = RuleRepository(database.ruleDao())
+                    val rules = repository.getEnabledRules()
+                    val workManager = WorkManager.getInstance(context)
+                    var cancelledCount = 0
+                    rules.forEach { rule ->
+                        if (rule.lockScreenChangeEnabled) {
+                            workManager.cancelUniqueWork("screen_off_wallpaper_${rule.id}")
+                            cancelledCount++
+                        }
                     }
+                    Log.i(TAG, "handleScreenOn: cancelled $cancelledCount work(s)")
                 }
-                Log.i(TAG, "handleScreenOn: cancelled $cancelledCount work(s)")
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                Log.e(TAG, "handleScreenOn: timeout", e)
             } finally {
                 pendingResult.finish()
             }
@@ -58,14 +63,18 @@ class ScreenOffReceiver : BroadcastReceiver() {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val database = AppDatabase.getInstance(context)
-                val repository = RuleRepository(database.ruleDao())
-                val rules = repository.getEnabledRules()
-                val lockRules = rules.filter { it.lockScreenChangeEnabled }
-                Log.i(TAG, "handleScreenOff: ${rules.size} enabled rule(s), ${lockRules.size} with lockScreenChangeEnabled")
-                lockRules.forEach { rule ->
-                    scheduleLockScreenWallpaper(context, rule, delaySeconds)
+                withTimeout(8000L) {
+                    val database = AppDatabase.getInstance(context)
+                    val repository = RuleRepository(database.ruleDao())
+                    val rules = repository.getEnabledRules()
+                    val lockRules = rules.filter { it.lockScreenChangeEnabled }
+                    Log.i(TAG, "handleScreenOff: ${rules.size} enabled rule(s), ${lockRules.size} with lockScreenChangeEnabled")
+                    lockRules.forEach { rule ->
+                        scheduleLockScreenWallpaper(context, rule, delaySeconds)
+                    }
                 }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                Log.e(TAG, "handleScreenOff: timeout", e)
             } finally {
                 pendingResult.finish()
             }
@@ -94,29 +103,23 @@ class ScreenOffReceiver : BroadcastReceiver() {
         @Volatile
         private var registered = false
 
-        fun register(context: Context): ScreenOffReceiver? {
+        fun register(context: Context): ScreenOffReceiver? = synchronized(this) {
             if (registered) {
                 Log.i(TAG, "register: already registered, skipping")
-                return null
+                return@synchronized null
             }
-            return synchronized(this) {
-                if (registered) {
-                    Log.i(TAG, "register: already registered (sync), skipping")
-                    return@synchronized null
-                }
-                val receiver = ScreenOffReceiver()
-                val filter = IntentFilter().apply {
-                    addAction(Intent.ACTION_SCREEN_OFF)
-                    addAction(Intent.ACTION_SCREEN_ON)
-                }
-                context.registerReceiver(receiver, filter)
-                registered = true
-                Log.i(TAG, "register: registered SCREEN_OFF/SCREEN_ON receiver")
-                receiver
+            val receiver = ScreenOffReceiver()
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
             }
+            context.registerReceiver(receiver, filter)
+            registered = true
+            Log.i(TAG, "register: registered SCREEN_OFF/SCREEN_ON receiver")
+            receiver
         }
 
-        fun unregister(context: Context, receiver: ScreenOffReceiver) {
+        fun unregister(context: Context, receiver: ScreenOffReceiver) = synchronized(this) {
             try {
                 context.unregisterReceiver(receiver)
                 registered = false

@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.ui.components.BlurredTopBar
 import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
@@ -73,7 +74,7 @@ private val licenseItems = listOf(
 
 @Composable
 fun LicenseDetailPage(
-    onNavigateBack: () -> Unit,
+    nav: NavPath<com.xz.wallflip.navigation.Screen>
 ) {
     val uriHandler = LocalUriHandler.current
     val backdrop = rememberTopBarBlurBackdrop()
@@ -85,7 +86,7 @@ fun LicenseDetailPage(
                 title = "开源项目使用",
                 color = androidx.compose.ui.graphics.Color.Transparent,
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = { nav.pop() }) {
                         Icon(MiuixIcons.Back, contentDescription = "返回")
                     }
                 },
