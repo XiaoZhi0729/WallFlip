@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.xz.wallflip.WallFlipApp
 
 class ScreenOffWorker(
     context: Context,
@@ -19,7 +20,8 @@ class ScreenOffWorker(
             return Result.failure()
         }
 
-        val result = WallpaperScheduler(applicationContext).applyLockScreenWallpaper(ruleId)
+        val app = applicationContext as WallFlipApp
+        val result = app.scheduler.applyLockScreenWallpaper(ruleId)
         return if (result.isSuccess) {
             Log.i(TAG, "doWork: succeeded for ruleId=$ruleId")
             Result.success()

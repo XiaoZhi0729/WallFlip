@@ -3,8 +3,7 @@ package com.xz.wallflip.domain.scheduler
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.xz.wallflip.data.local.AppDatabase
-import com.xz.wallflip.data.repository.RuleRepository
+import com.xz.wallflip.WallFlipApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -17,9 +16,9 @@ class BootReceiver : BroadcastReceiver() {
             val pendingResult = goAsync()
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    val database = AppDatabase.getInstance(context)
-                    val repository = RuleRepository(database.ruleDao())
-                    val scheduler = WallpaperScheduler(context)
+                    val app = context.applicationContext as WallFlipApp
+                    val repository = app.repository
+                    val scheduler = app.scheduler
                     val rules = repository.getEnabledRules()
                     rules.forEach { rule ->
                         scheduler.scheduleRule(rule, applyImmediately = true)

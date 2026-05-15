@@ -4,9 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import com.xz.wallflip.data.local.AppDatabase
+import com.xz.wallflip.WallFlipApp
 import com.xz.wallflip.data.model.TriggerCondition
-import com.xz.wallflip.data.repository.RuleRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -18,9 +17,9 @@ class ConfigurationChangeReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val database = AppDatabase.getInstance(context)
-                val repository = RuleRepository(database.ruleDao())
-                val scheduler = WallpaperScheduler(context)
+                val app = context.applicationContext as WallFlipApp
+                val repository = app.repository
+                val scheduler = app.scheduler
 
                 repository.getEnabledRules()
                     .filter { it.trigger == TriggerCondition.SystemThemeMode }

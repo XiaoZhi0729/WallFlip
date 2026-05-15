@@ -9,6 +9,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.xz.wallflip.WallFlipApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -26,7 +27,8 @@ class ScreenOffWallpaperReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val result = WallpaperScheduler(context).applyLockScreenWallpaper(ruleId)
+                val app = context.applicationContext as WallFlipApp
+                val result = app.scheduler.applyLockScreenWallpaper(ruleId)
                 if (result.isFailure) {
                     Log.e(TAG, "onReceive: applyLockScreenWallpaper failed for ruleId=$ruleId, enqueueing fallback", result.exceptionOrNull())
                     enqueueFallbackWork(context, ruleId)

@@ -3,8 +3,7 @@ package com.xz.wallflip.domain.scheduler
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.xz.wallflip.data.local.AppDatabase
-import com.xz.wallflip.data.repository.RuleRepository
+import com.xz.wallflip.WallFlipApp
 import com.xz.wallflip.domain.wallpaper.WallpaperSetter
 
 class WallpaperWorker(
@@ -18,8 +17,9 @@ class WallpaperWorker(
 
         val isDay = inputData.getBoolean("is_day", true)
 
-        val database = AppDatabase.getInstance(applicationContext)
-        val repository = RuleRepository(database.ruleDao())
+        val app = applicationContext as WallFlipApp
+        val repository = app.repository
+        val scheduler = app.scheduler
         val wallpaperSetter = WallpaperSetter(applicationContext)
 
         val rule = repository.getRuleById(ruleId) ?: return Result.failure()
@@ -33,7 +33,7 @@ class WallpaperWorker(
 
         val result = wallpaperSetter.setWallpaper(wallpaper)
         return if (result.isSuccess) {
-            val scheduled = WallpaperScheduler(applicationContext).scheduleRule(rule, applyImmediately = false)
+            val scheduled = scheduler.scheduleRule(rule, applyImmediately = false)
             if (scheduled) Result.success() else Result.retry()
         } else {
             Result.retry()

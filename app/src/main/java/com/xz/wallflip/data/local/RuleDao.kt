@@ -29,10 +29,8 @@ abstract class RuleDao {
     @Update
     abstract suspend fun updateRule(rule: RuleEntity)
 
-    @Transaction
-    open suspend fun updateRules(rules: List<RuleEntity>) {
-        rules.forEach { updateRule(it) }
-    }
+    @Update
+    abstract suspend fun updateRules(rules: List<RuleEntity>)
 
     @Delete
     abstract suspend fun deleteRule(rule: RuleEntity)

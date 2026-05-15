@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 class WallpaperSetter(private val context: Context) {
     private val wallpaperManager = WallpaperManager.getInstance(context)
@@ -176,11 +177,15 @@ class WallpaperSetter(private val context: Context) {
             .data(source.url)
             .build()
 
-        val result = imageLoader.execute(request)
-        if (result is SuccessResult) {
-            return result.image.toBitmap()
-        } else {
-            throw IllegalStateException("Failed to load network image")
+        return withContext(Dispatchers.IO) {
+            withTimeout(45000L) {
+                val result = imageLoader.execute(request)
+                if (result is SuccessResult) {
+                    result.image.toBitmap()
+                } else {
+                    throw IllegalStateException("Failed to load network image")
+                }
+            }
         }
     }
 

@@ -29,6 +29,18 @@ class MainActivity : ComponentActivity() {
         // 权限结果处理
     }
 
+    private val exactAlarmSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        // 用户从设置页面返回，检查权限状态
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (!PermissionHelper.canScheduleExactAlarms(this)) {
+                // 用户未授予权限，应用将使用非精确闹钟
+                android.util.Log.w("MainActivity", "Exact alarm permission not granted, using inexact alarms")
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -36,14 +48,12 @@ class MainActivity : ComponentActivity() {
         requestPermissions()
 
         val app = application as WallFlipApp
-        val repository = RuleRepository(app.database.ruleDao())
-        val scheduler = WallpaperScheduler(this)
 
         setContent {
             WallFlipTheme {
                 WallFlipNavigation(
-                    repository = repository,
-                    scheduler = scheduler
+                    repository = app.repository,
+                    scheduler = app.scheduler
                 )
             }
         }
@@ -68,7 +78,7 @@ class MainActivity : ComponentActivity() {
                 val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
                     data = Uri.fromParts("package", packageName, null)
                 }
-                startActivity(intent)
+                exactAlarmSettingsLauncher.launch(intent)
             }
         }
     }

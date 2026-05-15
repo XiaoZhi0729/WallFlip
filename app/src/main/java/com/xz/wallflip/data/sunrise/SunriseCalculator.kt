@@ -11,14 +11,27 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 object SunriseCalculator {
+    private const val TAG = "SunriseCalculator"
+
     data class SunTimes(
         val sunrise: LocalTime,
         val sunset: LocalTime
     )
 
+    /**
+     * 计算指定日期和地理位置的日出日落时间
+     *
+     * @param date 日期（使用系统时区）
+     * @param latitude 纬度 (-90 到 90)
+     * @param longitude 经度 (-180 到 180)
+     * @return 日出日落时间（系统时区的本地时间）
+     *
+     * 注意：返回的时间是基于系统时区的本地时间。
+     * 计算考虑了经度对应的时区偏移。
+     */
     fun calculate(date: LocalDate, latitude: Double, longitude: Double): SunTimes {
         if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
-            Log.w("SunriseCalculator", "Invalid coordinates: lat=$latitude, lon=$longitude")
+            Log.w(TAG, "Invalid coordinates: lat=$latitude, lon=$longitude")
             return SunTimes(LocalTime.of(6, 0), LocalTime.of(18, 0))
         }
 
@@ -55,12 +68,12 @@ object SunriseCalculator {
                 (cos(Math.toRadians(latitude)) * cos(Math.toRadians(sunDeclination)))
 
         if (cosHourAngleArg < -1.0) {
-            Log.i("SunriseCalculator", "Polar day detected at lat=$latitude")
+            Log.i(TAG, "Polar day detected at lat=$latitude")
             return SunTimes(LocalTime.of(0, 0), LocalTime.of(23, 59))
         }
 
         if (cosHourAngleArg > 1.0) {
-            Log.i("SunriseCalculator", "Polar night detected at lat=$latitude")
+            Log.i(TAG, "Polar night detected at lat=$latitude")
             return SunTimes(LocalTime.of(12, 0), LocalTime.of(12, 0))
         }
 
@@ -69,8 +82,15 @@ object SunriseCalculator {
         val sunriseMinutes = 720 - 4 * (longitude + hourAngle) - equationOfTime
         val sunsetMinutes = 720 - 4 * (longitude - hourAngle) - equationOfTime
 
+        if (sunriseMinutes < -60 || sunriseMinutes > 1500 ||
+            sunsetMinutes < -60 || sunsetMinutes > 1500) {
+            Log.w(TAG, "Unusual sun times: sunrise=$sunriseMinutes, sunset=$sunsetMinutes at lat=$latitude, lon=$longitude")
+        }
+
         val sunrise = minutesToLocalTime(sunriseMinutes)
         val sunset = minutesToLocalTime(sunsetMinutes)
+
+        Log.d(TAG, "Calculated for date=$date, lat=$latitude, lon=$longitude: sunrise=$sunrise, sunset=$sunset")
 
         return SunTimes(sunrise, sunset)
     }
@@ -88,7 +108,8 @@ object SunriseCalculator {
     }
 
     private fun minutesToLocalTime(minutes: Double): LocalTime {
-        val totalMinutes = minutes.toInt().coerceIn(0, 1439)
+        val normalizedMinutes = ((minutes % 1440) + 1440) % 1440
+        val totalMinutes = normalizedMinutes.toInt().coerceIn(0, 1439)
         val hours = totalMinutes / 60
         val mins = totalMinutes % 60
         return LocalTime.of(hours, mins)

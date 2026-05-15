@@ -158,11 +158,14 @@ class WallpaperDualCropViewModel(
         val ruleId = ruleId ?: return
         val repository = repository ?: return
 
+        val dayImage = _dayEditState.value.toLocalImage()
+        val nightImage = _nightEditState.value.toLocalImage()
+
         repository.getRuleById(ruleId)?.let { rule ->
             repository.updateRule(
                 rule.copy(
-                    dayWallpaper = _dayEditState.value.toLocalImage() ?: rule.dayWallpaper,
-                    nightWallpaper = _nightEditState.value.toLocalImage() ?: rule.nightWallpaper
+                    dayWallpaper = dayImage ?: rule.dayWallpaper,
+                    nightWallpaper = nightImage ?: rule.nightWallpaper
                 )
             )
         }

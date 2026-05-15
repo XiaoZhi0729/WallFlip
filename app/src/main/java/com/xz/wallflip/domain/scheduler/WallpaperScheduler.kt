@@ -23,7 +23,10 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
-class WallpaperScheduler(private val context: Context) {
+class WallpaperScheduler(
+    private val context: Context,
+    private val repository: RuleRepository
+) {
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
     companion object {
@@ -69,7 +72,7 @@ class WallpaperScheduler(private val context: Context) {
                 wallpaperSetter.setWallpaper(rule.dayWallpaper)
             }
             is TriggerCondition.DayNightMode -> {
-                val isDay = isDaytime(trigger)
+                val isDay = isDaytime(trigger) ?: true
                 val wallpaper = if (isDay) {
                     rule.dayWallpaper
                 } else {
@@ -93,8 +96,12 @@ class WallpaperScheduler(private val context: Context) {
         return nightMode == Configuration.UI_MODE_NIGHT_YES
     }
 
-    private suspend fun isDaytime(trigger: TriggerCondition.DayNightMode): Boolean {
-        val location = LocationHelper.getCurrentLocation(context) ?: return true
+    private suspend fun isDaytime(trigger: TriggerCondition.DayNightMode): Boolean? {
+        val location = LocationHelper.getCurrentLocation(context)
+        if (location == null) {
+            Log.w(TAG, "isDaytime: no location available, returning null")
+            return null
+        }
 
         val sunTimes = SunriseCalculator.calculate(
             LocalDate.now(),
@@ -288,8 +295,6 @@ class WallpaperScheduler(private val context: Context) {
     suspend fun applyLockScreenWallpaper(ruleId: Long): Result<Unit> {
         Log.i(TAG, "applyLockScreenWallpaper: ruleId=$ruleId")
 
-        val database = AppDatabase.getInstance(context)
-        val repository = RuleRepository(database.ruleDao())
         val rule = repository.getRuleById(ruleId)
         if (rule == null) {
             Log.w(TAG, "applyLockScreenWallpaper: rule $ruleId not found")
@@ -304,10 +309,11 @@ class WallpaperScheduler(private val context: Context) {
         val wallpaper = when (val trigger = rule.trigger) {
             is TriggerCondition.FixedTime -> rule.dayWallpaper
             is TriggerCondition.DayNightMode -> {
-                if (isDaytime(trigger)) rule.dayWallpaper else rule.nightWallpaper ?: rule.dayWallpaper
+                val isDay = isDaytime(trigger) ?: true
+                if (isDay) rule.dayWallpaper else (rule.nightWallpaper ?: rule.dayWallpaper)
             }
             TriggerCondition.SystemThemeMode -> {
-                if (isSystemInDarkMode()) rule.nightWallpaper ?: rule.dayWallpaper else rule.dayWallpaper
+                if (isSystemInDarkMode()) (rule.nightWallpaper ?: rule.dayWallpaper) else rule.dayWallpaper
             }
         }
 
