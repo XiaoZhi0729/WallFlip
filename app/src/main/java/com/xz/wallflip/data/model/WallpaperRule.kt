@@ -3,7 +3,7 @@ package com.xz.wallflip.data.model
 data class WallpaperRule(
     val id: Long = 0,
     val name: String,
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
     val trigger: TriggerCondition,
     // 浅色/日间壁纸（SystemThemeMode/DayNightMode 必填，FixedTime 使用此字段）
     val dayWallpaper: WallpaperSource,

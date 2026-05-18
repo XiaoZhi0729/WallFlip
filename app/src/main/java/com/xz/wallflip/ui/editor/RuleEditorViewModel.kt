@@ -139,25 +139,27 @@ class RuleEditorViewModel(
 
             if (ruleId == null) {
                 val daySource = _dayWallpaper.value
+                val nightSource = _nightWallpaper.value
                 if (daySource == null) {
-                    _saveError.value = "请先选择日间壁纸"
+                    _saveError.value = "请选择日间壁纸"
+                    return@launch
+                }
+                if (nightSource == null) {
+                    _saveError.value = "请选择夜间壁纸"
                     return@launch
                 }
 
                 val rule = WallpaperRule(
                     id = 0,
                     name = _name.value.ifBlank { "未命名规则" },
-                    enabled = true,
+                    enabled = false,
                     trigger = trigger,
                     dayWallpaper = daySource,
-                    nightWallpaper = _nightWallpaper.value,
+                    nightWallpaper = nightSource,
                     lockScreenChangeEnabled = _lockScreenChangeEnabled.value
                 )
 
-                val (newId, previouslyEnabled) = repository.insertRuleAndEnableExclusively(rule)
-
-                previouslyEnabled.forEach { scheduler.cancelRule(it) }
-                scheduler.scheduleRule(rule.copy(id = newId), applyImmediately = true)
+                repository.insertRule(rule)
 
                 onSuccess()
                 return@launch
@@ -181,24 +183,33 @@ class RuleEditorViewModel(
                 latest = existingRule.nightWallpaper
             )
 
+            if (daySource == null) {
+                _saveError.value = "请选择日间壁纸"
+                return@launch
+            }
+            if (nightSource == null) {
+                _saveError.value = "请选择夜间壁纸"
+                return@launch
+            }
+
             val rule = existingRule.copy(
                 name = _name.value.ifBlank { "未命名规则" },
-                enabled = true,
                 trigger = trigger,
                 dayWallpaper = daySource,
                 nightWallpaper = nightSource,
                 lockScreenChangeEnabled = _lockScreenChangeEnabled.value
             )
 
-            val previouslyEnabled = repository.updateRuleAndEnableExclusively(rule)
+            repository.updateRule(rule)
 
             _dayWallpaper.value = daySource
             _nightWallpaper.value = nightSource
             loadedDayWallpaper = daySource
             loadedNightWallpaper = nightSource
 
-            previouslyEnabled.forEach { scheduler.cancelRule(it) }
-            scheduler.scheduleRule(rule.copy(id = ruleId, enabled = true), applyImmediately = true)
+            if (rule.enabled) {
+                scheduler.scheduleRule(rule, applyImmediately = false)
+            }
 
             onSuccess()
         }

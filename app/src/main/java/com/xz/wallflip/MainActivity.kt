@@ -14,6 +14,7 @@ import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
 import com.xz.wallflip.navigation.WallFlipNavigation
 import com.xz.wallflip.ui.theme.WallFlipTheme
+import com.xz.wallflip.util.BatteryOptimizationHelper
 import com.xz.wallflip.util.PermissionHelper
 
 class MainActivity : ComponentActivity() {
@@ -80,6 +81,11 @@ class MainActivity : ComponentActivity() {
                 }
                 exactAlarmSettingsLauncher.launch(intent)
             }
+        }
+
+        // 请求忽略电池优化
+        if (!BatteryOptimizationHelper.isIgnoringBatteryOptimizations(this)) {
+            BatteryOptimizationHelper.requestIgnoreBatteryOptimizations(this)
         }
     }
 }

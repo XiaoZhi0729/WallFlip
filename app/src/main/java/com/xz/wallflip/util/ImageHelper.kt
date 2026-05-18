@@ -11,25 +11,35 @@ object ImageHelper {
     private const val TAG = "ImageHelper"
 
     fun copyImageToInternalStorage(context: Context, sourceUri: Uri): Uri? {
+        Log.d(TAG, "copyImageToInternalStorage: Starting copy from $sourceUri")
         return try {
-            val inputStream = context.contentResolver.openInputStream(sourceUri) ?: return null
+            val inputStream = context.contentResolver.openInputStream(sourceUri)
+            if (inputStream == null) {
+                Log.e(TAG, "copyImageToInternalStorage: Failed to open input stream for $sourceUri")
+                return null
+            }
 
             val wallpapersDir = File(context.filesDir, "wallpapers")
             if (!wallpapersDir.exists()) {
-                wallpapersDir.mkdirs()
+                val created = wallpapersDir.mkdirs()
+                Log.d(TAG, "copyImageToInternalStorage: Created wallpapers directory: $created")
             }
 
             val fileName = "wallpaper_${UUID.randomUUID()}.jpg"
             val destFile = File(wallpapersDir, fileName)
+            Log.d(TAG, "copyImageToInternalStorage: Destination file: ${destFile.absolutePath}")
 
             FileOutputStream(destFile).use { outputStream ->
-                inputStream.copyTo(outputStream)
+                val bytesCopied = inputStream.copyTo(outputStream)
+                Log.d(TAG, "copyImageToInternalStorage: Copied $bytesCopied bytes")
             }
             inputStream.close()
 
-            Uri.fromFile(destFile)
+            val resultUri = Uri.fromFile(destFile)
+            Log.i(TAG, "copyImageToInternalStorage: Successfully copied to $resultUri")
+            resultUri
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to copy image", e)
+            Log.e(TAG, "copyImageToInternalStorage: Failed to copy image from $sourceUri", e)
             null
         }
     }

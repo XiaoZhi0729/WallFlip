@@ -5,6 +5,8 @@ import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.xz.wallflip.WallFlipApp
+import com.xz.wallflip.data.preferences.AppPreferences
+import com.xz.wallflip.data.preferences.WallpaperMode
 
 class ScreenOffWorker(
     context: Context,
@@ -18,6 +20,13 @@ class ScreenOffWorker(
         if (ruleId == -1L) {
             Log.w(TAG, "doWork: no valid rule_id, failing")
             return Result.failure()
+        }
+
+        // Live Wallpaper 模式下直接返回成功
+        val appPreferences = AppPreferences(applicationContext)
+        if (appPreferences.wallpaperMode == WallpaperMode.LIVE_WALLPAPER) {
+            Log.i(TAG, "doWork: skipped in Live Wallpaper mode")
+            return Result.success()
         }
 
         val app = applicationContext as WallFlipApp

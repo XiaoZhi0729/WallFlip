@@ -10,6 +10,8 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.xz.wallflip.WallFlipApp
+import com.xz.wallflip.data.preferences.AppPreferences
+import com.xz.wallflip.data.preferences.WallpaperMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,6 +23,13 @@ class ScreenOffWallpaperReceiver : BroadcastReceiver() {
 
         if (ruleId == -1L) {
             Log.w(TAG, "onReceive: no valid rule_id in intent, aborting")
+            return
+        }
+
+        // Live Wallpaper 模式下直接返回
+        val appPreferences = AppPreferences(context)
+        if (appPreferences.wallpaperMode == WallpaperMode.LIVE_WALLPAPER) {
+            Log.i(TAG, "onReceive: skipped in Live Wallpaper mode")
             return
         }
 

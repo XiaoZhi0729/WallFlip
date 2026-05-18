@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
@@ -58,8 +59,9 @@ fun WallFlipNavigation(
     scheduler: WallpaperScheduler,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val homeViewModel = remember { HomeViewModel(repository, scheduler) }
+    val homeViewModel = remember { HomeViewModel(context, repository, scheduler) }
 
     // 用于在新建规则时，将 RuleEditorViewModel 共享给 WallpaperDualCropEditor
     var activeDraftRuleViewModel by remember { mutableStateOf<RuleEditorViewModel?>(null) }

@@ -1,9 +1,12 @@
 package com.xz.wallflip.ui.home
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xz.wallflip.data.model.WallpaperRule
+import com.xz.wallflip.data.preferences.AppPreferences
 import com.xz.wallflip.data.repository.RuleRepository
+import com.xz.wallflip.domain.livewallpaper.LiveWallpaperHelper
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 class HomeViewModel(
+    private val context: Context,
     private val repository: RuleRepository,
     private val scheduler: WallpaperScheduler
 ) : ViewModel() {
@@ -23,8 +27,17 @@ class HomeViewModel(
     private val _isInSelectionMode = MutableStateFlow(false)
     val isInSelectionMode: StateFlow<Boolean> = _isInSelectionMode.asStateFlow()
 
+    private val _isLiveWallpaperActive = MutableStateFlow(false)
+    val isLiveWallpaperActive: StateFlow<Boolean> = _isLiveWallpaperActive.asStateFlow()
+
+    private val _showLiveWallpaperGuide = MutableStateFlow(false)
+    val showLiveWallpaperGuide: StateFlow<Boolean> = _showLiveWallpaperGuide.asStateFlow()
+
+    private val appPreferences = AppPreferences(context)
+
     init {
         loadRules()
+        checkLiveWallpaperStatus()
 
         viewModelScope.launch {
             _rules.collect { newRules ->
@@ -34,6 +47,20 @@ class HomeViewModel(
                 }
             }
         }
+    }
+
+    private fun checkLiveWallpaperStatus() {
+        _isLiveWallpaperActive.value = LiveWallpaperHelper.isWallFlipLiveWallpaperActive(context)
+        _showLiveWallpaperGuide.value = !_isLiveWallpaperActive.value && !appPreferences.liveWallpaperGuideDismissed
+    }
+
+    fun dismissLiveWallpaperGuide() {
+        appPreferences.liveWallpaperGuideDismissed = true
+        _showLiveWallpaperGuide.value = false
+    }
+
+    fun refreshLiveWallpaperStatus() {
+        checkLiveWallpaperStatus()
     }
 
     private fun loadRules() {

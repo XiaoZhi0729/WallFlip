@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,15 +19,17 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,9 +41,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -88,8 +91,8 @@ private const val MaxOffsetOvershoot = 0.18f
 private const val MinBrightness = -0.5f
 private const val MaxBrightness = 0.5f
 private val PreviewOffsetWithSheet = (-36).dp
-private val PreviewOffsetNormal = 4.dp
-private val BottomButtonDiameter = 58.dp
+private val PreviewOffsetNormal = 10.dp
+private val BottomButtonDiameter = 52.dp
 private val BottomButtonIconSize = 26.dp
 private val BlurLevels = listOf(0f, 6f, 12f, 18f, 24f)
 
@@ -103,12 +106,35 @@ fun WallpaperDualCropEditor(
         val dayState by viewModel.dayEditState.collectAsState()
         val nightState by viewModel.nightEditState.collectAsState()
 
-        val isDayPage = initialPage == 0
-        val currentState = if (isDayPage) dayState else nightState
+        val pagerState = rememberPagerState(
+            initialPage = initialPage,
+            pageCount = { 2 }
+        )
+        val scope = rememberCoroutineScope()
+
+        val currentPage = pagerState.currentPage
+        val currentState = if (currentPage == 0) dayState else nightState
         val hasWallpaper = currentState.uri != null
-        val modeTitle = if (isDayPage) "浅色模式" else "深色模式"
+
         val context = LocalContext.current
         var showEffectSheet by remember { mutableStateOf(false) }
+
+        val elementAlpha by animateFloatAsState(
+            targetValue = if (showEffectSheet) 0f else 1f,
+            label = "elementAlpha"
+        )
+        val elementScale by animateFloatAsState(
+            targetValue = if (showEffectSheet) 0.95f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessLow
+            ),
+            label = "elementScale"
+        )
+
+        // 新增：用于记录屏幕宽度，精准计算平移距离
+        var screenWidthPx by remember { mutableIntStateOf(0) }
+
         val panelAlpha by animateFloatAsState(
             targetValue = if (showEffectSheet) 0f else 1f,
             label = "editorControlAlpha"
@@ -122,16 +148,16 @@ fun WallpaperDualCropEditor(
         ) { uri ->
             uri?.let {
                 val savedUri = ImageHelper.copyImageToInternalStorage(context, it) ?: it
-                if (isDayPage) {
+                if (pagerState.currentPage == 0) {
                     viewModel.replaceDayImage(savedUri)
                 } else {
                     viewModel.replaceNightImage(savedUri)
                 }
             }
         }
-        val scope = rememberCoroutineScope()
-        var previewTopPx by remember { mutableIntStateOf(0) }
         var topButtonTextBottomPx by remember { mutableIntStateOf(0) }
+        var previewTopPx by remember { mutableIntStateOf(0) }
+        var previewBottomPx by remember { mutableIntStateOf(0) }
         var titleHeightPx by remember { mutableIntStateOf(0) }
         val fallbackTitleTopPx = with(LocalDensity.current) { 92.dp.roundToPx() }
         val cornerRadiusDp = 28.dp
@@ -152,114 +178,166 @@ fun WallpaperDualCropEditor(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MiuixTheme.colorScheme.background)
+                .background(Color(0xFF1A1A1A))
+                .onSizeChanged { screenWidthPx = it.width } // 新增这一行
                 .clickable(
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 )
         ) {
-            Box(
+            HorizontalPager(
+                state = pagerState,
                 modifier = Modifier
-                    .fillMaxWidth(0.72f)
-                    .aspectRatio(9f / 19.5f)
+                    .fillMaxWidth()
                     .align(Alignment.Center)
                     .offset(y = previewOffsetY.dp)
                     .onGloballyPositioned {
                         previewTopPx = it.positionInRoot().y.roundToInt()
-                    }
-                    .clip(screenShape)
-                    .background(MiuixTheme.colorScheme.surfaceContainer)
-            ) {
-                TransformableWallpaperPreview(
-                    uri = currentState.uri,
-                    transform = currentState.transform,
-                    onTransformChange = {
-                        if (isDayPage) {
-                            viewModel.updateDayTransform(it)
-                        } else {
-                            viewModel.updateNightTransform(it)
-                        }
+                        previewBottomPx = (it.positionInRoot().y + it.size.height).roundToInt()
                     },
-                    modifier = Modifier.fillMaxSize()
-                )
+                contentPadding = PaddingValues(horizontal = 60.dp),
+                pageSpacing = 16.dp,
+                userScrollEnabled = true,
+                key = { it }
+            ) { page ->
+                val pageState = if (page == 0) dayState else nightState
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(9f / 19.5f)
+                        .clip(screenShape)
+                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                ) {
+                    TransformableWallpaperPreview(
+                        uri = pageState.uri,
+                        transform = pageState.transform,
+                        onTransformChange = {
+                            if (page == 0) {
+                                viewModel.updateDayTransform(it)
+                            } else {
+                                viewModel.updateNightTransform(it)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
-            Text(
-                text = modeTitle,
-                color = Color.White,
-                style = MiuixTheme.textStyles.title4,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset {
-                        val top = if (previewTopPx > topButtonTextBottomPx) {
-                            topButtonTextBottomPx + (previewTopPx - topButtonTextBottomPx - titleHeightPx) / 2
-                        } else {
-                            fallbackTitleTopPx
+            // 循环渲染两套文字和按钮（0为浅色，1为深色）
+            for (page in 0..1) {
+                // 模式文字
+                Text(
+                    text = if (page == 0) "浅色模式" else "深色模式",
+                    color = Color.White,
+                    style = MiuixTheme.textStyles.title4,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset {
+                            val top = if (previewTopPx > topButtonTextBottomPx) {
+                                topButtonTextBottomPx + (previewTopPx - topButtonTextBottomPx - titleHeightPx) / 2
+                            } else {
+                                fallbackTitleTopPx
+                            }
+                            IntOffset(0, top.coerceAtLeast(0))
                         }
-                        IntOffset(0, top.coerceAtLeast(0))
-                    }
-                    .alpha(panelAlpha)
-                    .onGloballyPositioned {
-                        titleHeightPx = it.size.height
-                    }
-            )
+                        .graphicsLayer {
+                            // 基础偏移量计算
+                            val currentOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                            val distancePx = screenWidthPx - 120.dp.toPx() + 16.dp.toPx()
+                            val absOffset = kotlin.math.abs(currentOffset)
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 4.dp)
-                    .align(Alignment.TopCenter)
-                    .alpha(panelAlpha),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    EditorChip(
-                        text = "取消",
-                        onClick = { nav.pop() },
-                        onTextBottomPositioned = { topButtonTextBottomPx = it }
-                    )
-                    EditorChip(
-                        text = "应用",
-                        backgroundColor = if (hasWallpaper) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceVariant,
-                        onTextBottomPositioned = {
-                            topButtonTextBottomPx = maxOf(topButtonTextBottomPx, it)
-                        },
-                        onClick = {
-                            scope.launch {
-                                viewModel.saveChanges()
-                                nav.pop()
+                            // 保持完美的平移跟随
+                            translationX = -currentOffset * distancePx
+
+                            // 优化 1：加快透明度变化。乘以 2.5f 意味着滑动 40% 的距离时，它就会完全隐身，显得更干脆
+                            alpha = (1f - absOffset * 2.5f).coerceIn(0f, 1f) * elementAlpha
+
+                            // 优化 2：增加“弹入弹出”的缩放感。偏离中心时缩小到 85%，滑入时放大回 100%
+                            val dynamicScale = (1f - absOffset * 0.3f).coerceIn(0.85f, 1f)
+
+                            // 将滑动产生的动态缩放与原本的 elementScale（用于弹出底部面板时的缩放）叠加
+                            scaleX = elementScale * dynamicScale
+                            scaleY = elementScale * dynamicScale
+                        }
+                        .onGloballyPositioned {
+                            // 只需要测量当前页的高度即可，避免冲突
+                            if (page == currentPage) {
+                                titleHeightPx = it.size.height
                             }
                         }
+                )
+
+                // 底部按钮
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .offset { IntOffset(0, previewBottomPx) }
+                        .padding(top = 20.dp)
+                        .graphicsLayer {
+                            // 基础偏移量计算
+                            val currentOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                            val distancePx = screenWidthPx - 120.dp.toPx() + 16.dp.toPx()
+                            val absOffset = kotlin.math.abs(currentOffset)
+
+                            // 保持完美的平移跟随
+                            translationX = -currentOffset * distancePx
+
+                            // 优化 1：加快透明度变化。乘以 2.5f 意味着滑动 40% 的距离时，它就会完全隐身，显得更干脆
+                            alpha = (1f - absOffset * 2.5f).coerceIn(0f, 1f) * elementAlpha
+
+                            // 优化 2：增加“弹入弹出”的缩放感。偏离中心时缩小到 85%，滑入时放大回 100%
+                            val dynamicScale = (1f - absOffset * 0.3f).coerceIn(0.85f, 1f)
+
+                            // 将滑动产生的动态缩放与原本的 elementScale（用于弹出底部面板时的缩放）叠加
+                            scaleX = elementScale * dynamicScale
+                            scaleY = elementScale * dynamicScale
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CompactActionButton(
+                        icon = MiuixIcons.Photos,
+                        label = "壁纸",
+                        onClick = { imagePickerLauncher.launch("image/*") }
+                    )
+                    CompactActionButton(
+                        icon = MiuixIcons.Album,
+                        label = "效果",
+                        onClick = { showEffectSheet = true }
                     )
                 }
             }
 
             Row(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .statusBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 0.dp)
+                    .align(Alignment.TopCenter)
                     .alpha(panelAlpha),
-                horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CompactActionButton(
-                    icon = MiuixIcons.Photos,
-                    label = "壁纸",
-                    onClick = { imagePickerLauncher.launch("image/*") }
+                EditorChip(
+                    text = "取消",
+                    onClick = { nav.pop() },
+                    onTextBottomPositioned = { topButtonTextBottomPx = it }
                 )
-                CompactActionButton(
-                    icon = MiuixIcons.Album,
-                    label = "效果",
-                    onClick = { showEffectSheet = true }
+                EditorChip(
+                    text = "应用",
+                    backgroundColor = if (hasWallpaper) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceVariant,
+                    onTextBottomPositioned = {
+                        topButtonTextBottomPx = maxOf(topButtonTextBottomPx, it)
+                    },
+                    onClick = {
+                        scope.launch {
+                            viewModel.saveChanges()
+                            nav.pop()
+                        }
+                    }
                 )
             }
         }
@@ -268,12 +346,13 @@ fun WallpaperDualCropEditor(
             show = showEffectSheet,
             transform = currentState.transform,
             onDismiss = { showEffectSheet = false },
-            onBrightnessChange = { viewModel.updateBrightness(initialPage, it) },
-            onBlurChange = { viewModel.updateBlurLevel(initialPage, it) }
+            onBrightnessChange = { viewModel.updateBrightness(pagerState.currentPage, it) },
+            onBlurChange = { viewModel.updateBlurLevel(pagerState.currentPage, it) }
         )
     }
 }
 
+// 保持其余未更改的私有函数（EffectSheet、EditorChip 等）不变...
 @Composable
 private fun EffectSheet(
     show: Boolean,
@@ -402,7 +481,11 @@ private fun CompactActionButton(
             modifier = Modifier
                 .size(BottomButtonDiameter)
                 .clip(CircleShape)
-                .background(MiuixTheme.colorScheme.surfaceVariant)
+                .background(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color(0xFF5C6065), Color(0xFF4C4D4D))
+                    )
+                )
                 .clickable(
                     onClick = onClick,
                     role = androidx.compose.ui.semantics.Role.Button

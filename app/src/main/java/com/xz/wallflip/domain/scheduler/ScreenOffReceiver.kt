@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.xz.wallflip.data.local.AppDatabase
 import com.xz.wallflip.data.preferences.AppPreferences
+import com.xz.wallflip.data.preferences.WallpaperMode
 import com.xz.wallflip.data.repository.RuleRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,13 @@ class ScreenOffReceiver : BroadcastReceiver() {
         val prefs = AppPreferences(context)
         val delaySeconds = prefs.screenOffDelaySeconds
         Log.i(TAG, "handleScreenOff: delaySeconds=$delaySeconds")
+
+        // Live Wallpaper 模式下禁用锁屏切换
+        if (prefs.wallpaperMode == WallpaperMode.LIVE_WALLPAPER) {
+            Log.i(TAG, "handleScreenOff: skipped in Live Wallpaper mode")
+            pendingResult.finish()
+            return
+        }
 
         CoroutineScope(Dispatchers.IO).launch {
             try {

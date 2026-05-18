@@ -63,20 +63,51 @@ object WallpaperRenderer {
 
     // 注意：如果创建新 Bitmap，调用者负责回收原 Bitmap
     private fun Bitmap.applyBlur(radius: Float): Bitmap {
-        val safeRadius = radius.roundToInt().coerceIn(0, 100)
+        val safeRadius = radius.roundToInt().coerceIn(0, 300)
         if (safeRadius <= 0) return this
 
-        val input = IntArray(width * height)
-        val output = IntArray(width * height)
-        getPixels(input, 0, width, 0, 0, width, height)
-
-        repeat(3) {
-            boxBlurHorizontal(input, output, width, height, safeRadius)
-            boxBlurVertical(output, input, width, height, safeRadius)
+        // 自适应降采样：根据模糊半径选择缩放比例
+        // 半径越大，降采样越激进，性能提升越明显
+        val scale = when {
+            safeRadius > 50 -> 0.25f  // 大模糊：缩小到 1/4（16 倍性能提升）
+            safeRadius > 25 -> 0.5f   // 中模糊：缩小到 1/2（4 倍性能提升）
+            else -> 1f                // 小模糊：不降采样
         }
 
-        val blurred = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        blurred.setPixels(input, 0, width, 0, 0, width, height)
+        // 如果需要降采样，先缩小图片
+        val workingBitmap = if (scale < 1f) {
+            val smallWidth = (width * scale).toInt().coerceAtLeast(1)
+            val smallHeight = (height * scale).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(this, smallWidth, smallHeight, true)
+        } else {
+            this
+        }
+
+        // 在缩小后的图片上执行模糊（像素数减少 4-16 倍）
+        val smallWidth = workingBitmap.width
+        val smallHeight = workingBitmap.height
+        val adjustedRadius = (safeRadius * scale).roundToInt().coerceAtLeast(1)
+
+        val input = IntArray(smallWidth * smallHeight)
+        val output = IntArray(smallWidth * smallHeight)
+        workingBitmap.getPixels(input, 0, smallWidth, 0, 0, smallWidth, smallHeight)
+
+        repeat(3) {
+            boxBlurHorizontal(input, output, smallWidth, smallHeight, adjustedRadius)
+            boxBlurVertical(output, input, smallWidth, smallHeight, adjustedRadius)
+        }
+
+        workingBitmap.setPixels(input, 0, smallWidth, 0, 0, smallWidth, smallHeight)
+
+        // 如果降采样了，放大回原尺寸
+        val blurred = if (scale < 1f) {
+            val result = Bitmap.createScaledBitmap(workingBitmap, width, height, true)
+            workingBitmap.recycle()
+            result
+        } else {
+            workingBitmap
+        }
+
         return blurred
     }
 

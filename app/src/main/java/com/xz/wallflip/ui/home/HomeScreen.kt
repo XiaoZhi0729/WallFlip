@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,7 +24,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -38,9 +38,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,8 +54,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -202,15 +200,22 @@ fun HomeScreen(
     var selectionAnchorIndex by remember { mutableStateOf<Int?>(null) }
     var selectionCurrentIndex by remember { mutableStateOf<Int?>(null) }
 
-    val renderedRules = remember(rules, visualOrderOverride) {
-        visualOrderOverride?.let { order ->
-            val rulesById = rules.associateBy { it.id }
-            val orderedIds = order.toSet()
-            order.mapNotNull { rulesById[it] } + rules.filter { it.id !in orderedIds }
-        } ?: rules
+    val renderedRules by remember {
+        derivedStateOf {
+            val override = visualOrderOverride
+            val currentRules = rules
+
+            override?.let { order ->
+                val rulesById = currentRules.associateBy { it.id }
+                val orderedIds = order.toSet()
+                order.mapNotNull { rulesById[it] } + currentRules.filter { it.id !in orderedIds }
+            } ?: currentRules
+        }
     }
-    val ruleIndexById = remember(renderedRules) {
-        renderedRules.mapIndexed { index, rule -> rule.id to index }.toMap()
+    val ruleIndexById by remember {
+        derivedStateOf {
+            renderedRules.mapIndexed { index, rule -> rule.id to index }.toMap()
+        }
     }
     val currentRenderedRules by rememberUpdatedState(renderedRules)
 
@@ -258,6 +263,11 @@ fun HomeScreen(
             fallbackIndex = current.currentTargetIndex
         )?.coerceIn(0, currentRenderedRules.lastIndex) ?: current.currentTargetIndex
 
+        // ✅ 核心：一旦拖拽跨越了格子，立刻让底层列表真实换位，触发 animateItem 避让
+        if (newTargetIndex != current.currentTargetIndex) {
+            visualOrderOverride = rules.moveItem(current.startIndex, newTargetIndex).map { it.id }
+        }
+
         dragState = current.copy(
             dragOffset = newDragOffset,
             currentTargetIndex = newTargetIndex
@@ -280,6 +290,11 @@ fun HomeScreen(
             fallbackIndex = current.currentTargetIndex
         )?.coerceIn(0, currentRenderedRules.lastIndex) ?: current.currentTargetIndex
 
+        // ✅ 实时更新顺序
+        if (newTargetIndex != current.currentTargetIndex) {
+            visualOrderOverride = rules.moveItem(current.startIndex, newTargetIndex).map { it.id }
+        }
+
         dragState = current.copy(
             scrollOffset = newScrollOffset,
             currentTargetIndex = newTargetIndex
@@ -288,58 +303,29 @@ fun HomeScreen(
 
     fun finishDrag(commitReorder: Boolean) {
         val dragging = dragState as? DragState.Dragging ?: return
-        val activeRules = currentRenderedRules
-        if (activeRules.isEmpty()) {
-            dragState = DragState.Idle
-            return
-        }
-
-        val fromIndex = dragging.startIndex
-        val toIndex = dragging.currentTargetIndex
-
-        // 🚨 坐标映射修复：将 LazyGrid 内部布局坐标映射到视觉绝对坐标系 🚨
-        val visualDelta = IntOffset(
-            x = (dragging.itemBounds.left - dragging.initialSlotOffset.x).roundToInt(),
-            y = (dragging.itemBounds.top - dragging.initialSlotOffset.y).roundToInt()
-        )
-
-        // 1. 获取释放那一刻，卡片在视觉上的绝对位置
+        
+        // 1. 获取悬浮层当前的绝对坐标
         val currentAbsX = dragging.itemBounds.left + dragging.dragOffset.x
         val currentAbsY = dragging.itemBounds.top + dragging.dragOffset.y
 
-        // 2. 获取目标格子在 LazyGrid 中的内部坐标
-        val rawTargetSlotPos = gridSlotOffsetForIndex(
-            layoutInfo = gridState.layoutInfo,
-            targetIndex = if (commitReorder) toIndex else fromIndex,
-            gridColumns = gridColumns,
-            horizontalSpacingPx = gridHorizontalSpacingPx
-        ) ?: dragging.initialSlotOffset
+        if (commitReorder && dragging.startIndex != dragging.currentTargetIndex) {
+            // ✅ 因为列表已实时重排，目标卡片所在的网格已经是最终物理坑位，直接拿它作终点
+            val targetBounds = ruleBoundsById[dragging.ruleId] ?: dragging.itemBounds
+            
+            val startOffsetFromTarget = IntOffset(
+                x = (currentAbsX - targetBounds.left).roundToInt(),
+                y = (currentAbsY - targetBounds.top).roundToInt()
+            )
 
-        // 3. 映射目标格子到视觉绝对坐标
-        val visualTargetSlotPos = IntOffset(
-            x = rawTargetSlotPos.x + visualDelta.x,
-            y = rawTargetSlotPos.y + visualDelta.y
-        )
-
-        // 4. 计算偏离量：相对于目标视觉格子的位移，动画将把这个位移归零
-        val startOffsetFromTarget = IntOffset(
-            x = (currentAbsX - visualTargetSlotPos.x).roundToInt(),
-            y = (currentAbsY - visualTargetSlotPos.y).roundToInt()
-        )
-
-        if (commitReorder && fromIndex != toIndex) {
             dragState = DragState.Settling(
                 ruleId = dragging.ruleId,
-                startIndex = fromIndex,
-                targetIndex = toIndex,
+                startIndex = dragging.startIndex,
+                targetIndex = dragging.currentTargetIndex,
                 startOffset = startOffsetFromTarget,
-                targetDisplacement = IntOffset.Zero, // 在新 Overlay 逻辑中，目标永远是 0 (即对齐格子)
-                itemSize = IntSize(
-                    width = dragging.itemBounds.width.roundToInt(),
-                    height = dragging.itemBounds.height.roundToInt()
-                ),
-                initialTargetSlot = rawTargetSlotPos,
-                visualDelta = visualDelta
+                targetDisplacement = IntOffset.Zero,
+                itemSize = dragging.itemSize,
+                initialTargetSlot = IntOffset.Zero, // 已废弃
+                visualDelta = IntOffset.Zero        // 已废弃
             )
 
             settleJob?.cancel()
@@ -347,72 +333,22 @@ fun HomeScreen(
                 settleOffsetX.snapTo(startOffsetFromTarget.x.toFloat())
                 settleOffsetY.snapTo(startOffsetFromTarget.y.toFloat())
 
-                // 1. 优先执行动画，期间保持底层数据不变，维持稳定布局和被挤开的动画
                 coroutineScope {
                     launch { settleOffsetX.animateTo(0f, draggedSettleSpec) }
                     launch { settleOffsetY.animateTo(0f, draggedSettleSpec) }
                 }
 
                 if (dragState is DragState.Settling) {
-                    // 2. 动画精准到达目标位置后，标记 Committing，锁定视觉位移
-                    dragState = (dragState as DragState.Settling).copy(isCommitting = true)
-                    settleOffsetX.snapTo(0f)
-                    settleOffsetY.snapTo(0f)
-
-                    // 3. 进行数据交换前，先锁定视觉上的锚点，防止 Compose 自动跟随移动的数据项导致列表闪现
-                    val firstIndex = gridState.firstVisibleItemIndex
-                    val firstOffset = gridState.firstVisibleItemScrollOffset
-
-                    val reorderedRules = activeRules.moveItem(fromIndex, toIndex)
-                    visualOrderOverride = reorderedRules.map { it.id }
-                    viewModel.reorderRules(reorderedRules)
-
-                    // 数据更新后瞬间恢复原来的槽位偏移，彻底杜绝闪跃
-                    gridState.requestScrollToItem(firstIndex, firstOffset)
-
-                    // 4. 等待 Compose 完成新数据的重新布局，然后无缝切回物理格子
-                    // 连等两帧，确保 Compose 的 Recomposition 和 Layout 已经彻底完成
-                    // 且这段时间 isCommitting = true 会把 animateItem 的 placementSpec 置空，防止闪烁
-                    withFrameNanos { }
-                    withFrameNanos { }
+                    // ✅ 动画飞完直接落库，无需再改 visualOrderOverride
+                    val finalRules = rules.moveItem(dragging.startIndex, dragging.currentTargetIndex)
+                    viewModel.reorderRules(finalRules)
                     dragState = DragState.Idle
                 }
             }
         } else {
-            // 原地松手/取消拖拽的逻辑
-            dragState = DragState.Settling(
-                ruleId = dragging.ruleId,
-                startIndex = fromIndex,
-                targetIndex = fromIndex,
-                startOffset = startOffsetFromTarget,
-                targetDisplacement = IntOffset.Zero,
-                itemSize = IntSize(
-                    width = dragging.itemBounds.width.roundToInt(),
-                    height = dragging.itemBounds.height.roundToInt()
-                ),
-                initialTargetSlot = rawTargetSlotPos,
-                visualDelta = visualDelta
-            )
-
-            settleJob?.cancel()
-            settleJob = scope.launch {
-                settleOffsetX.snapTo(startOffsetFromTarget.x.toFloat())
-                settleOffsetY.snapTo(startOffsetFromTarget.y.toFloat())
-
-                coroutineScope {
-                    launch { settleOffsetX.animateTo(0f, draggedSettleSpec) }
-                    launch { settleOffsetY.animateTo(0f, draggedSettleSpec) }
-                }
-
-                if (dragState is DragState.Settling) {
-                    dragState = (dragState as DragState.Settling).copy(isCommitting = true)
-                    settleOffsetX.snapTo(0f)
-                    settleOffsetY.snapTo(0f)
-                    withFrameNanos { } 
-                    withFrameNanos { } 
-                    dragState = DragState.Idle
-                }
-            }
+            // 取消拖拽或原地松手：瞬间恢复原顺序即可
+            visualOrderOverride = null 
+            dragState = DragState.Idle
         }
     }
 
@@ -426,13 +362,12 @@ fun HomeScreen(
         viewModel.selectRule(ruleId)
     }
 
-    LaunchedEffect(rules, visualOrderOverride, dragState) {
+    LaunchedEffect(rules) {
         val override = visualOrderOverride ?: return@LaunchedEffect
-        if (dragState == DragState.Idle) {
-            val ruleOrder = rules.map { it.id }
-            if (override.toSet() == ruleOrder.toSet() && override == ruleOrder) {
-                visualOrderOverride = null
-            }
+        val ruleOrder = rules.map { it.id }
+        // 只要 rules 的顺序与 override 一致，就清除 override
+        if (override == ruleOrder) {
+            visualOrderOverride = null
         }
     }
 
@@ -743,20 +678,35 @@ fun HomeScreen(
                                     gridColumns = gridColumns,
                                     horizontalSpacingPx = gridHorizontalSpacingPx
                                 )
-                                is DragState.Settling -> calculateDisplacedItemOffset(
-                                    index = index,
-                                    dragStartIndex = state.startIndex,
-                                    dragTargetIndex = state.targetIndex,
-                                    layoutInfo = gridState.layoutInfo,
-                                    gridColumns = gridColumns,
-                                    horizontalSpacingPx = gridHorizontalSpacingPx
-                                )
+                                is DragState.Settling -> {
+                                    // 🚨 关键修复：在 Settling 期间，被挤开的卡片保持 Dragging 时的偏移
+                                    // 不要重新计算，避免因为 visualOrderOverride 更新导致偏移变化触发动画
+                                    if (state.isCommitting) {
+                                        // Committing 阶段：数据已更新，瞬间清零（不要动画）
+                                        IntOffset.Zero
+                                    } else {
+                                        // 动画期间：保持 Dragging 时的偏移
+                                        calculateDisplacedItemOffset(
+                                            index = index,
+                                            dragStartIndex = state.startIndex,
+                                            dragTargetIndex = state.targetIndex,
+                                            layoutInfo = gridState.layoutInfo,
+                                            gridColumns = gridColumns,
+                                            horizontalSpacingPx = gridHorizontalSpacingPx
+                                        )
+                                    }
+                                }
                                 else -> IntOffset.Zero
                             }
 
                             val animatedDisplacedOffset by animateIntOffsetAsState(
                                 targetValue = displacedOffset,
-                                animationSpec = dragShiftSpec,
+                                animationSpec = if (dragState is DragState.Settling && (dragState as DragState.Settling).isCommitting) {
+                                    // Committing 时瞬间清零，不要动画
+                                    snap()
+                                } else {
+                                    dragShiftSpec
+                                },
                                 label = "displaced-${rule.id}"
                             )
 
@@ -786,52 +736,35 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .animateItem(
                                         fadeInSpec = tween(durationMillis = 120),
-                                        placementSpec = when (dragState) {
-                                            DragState.Idle -> cardPlacementSpec
-                                            else -> null
-                                        },
+                                        placementSpec = cardPlacementSpec, // ✅ 核心 2：永远开启系统级避让动画
                                         fadeOutSpec = tween(durationMillis = 120)
                                     )
                                     .fillMaxWidth()
                                     .onGloballyPositioned { coordinates ->
-                                        if (dragState == DragState.Idle) {
-                                            val position = coordinates.positionInRoot()
-                                            val left = position.x - gridRootOffset.x
-                                            val top = position.y - gridRootOffset.y
-                                            val bounds = Rect(
-                                                left = left,
-                                                top = top,
-                                                right = left + coordinates.size.width,
-                                                bottom = top + coordinates.size.height
-                                            )
-                                            if (ruleBoundsById[rule.id] != bounds) {
-                                                ruleBoundsById[rule.id] = bounds
-                                            }
+                                        // 在所有状态下都更新 bounds，确保数据始终是最新的
+                                        val position = coordinates.positionInRoot()
+                                        val left = position.x - gridRootOffset.x
+                                        val top = position.y - gridRootOffset.y
+                                        val bounds = Rect(
+                                            left = left,
+                                            top = top,
+                                            right = left + coordinates.size.width,
+                                            bottom = top + coordinates.size.height
+                                        )
+                                        if (ruleBoundsById[rule.id] != bounds) {
+                                            ruleBoundsById[rule.id] = bounds
                                         }
                                     }
                                     .graphicsLayer {
                                         val currentState = dragState
-                                        when {
-                                            currentState is DragState.Dragging && currentState.ruleId == rule.id -> {
-                                                // 🚨 核心修复：拖拽中的原位格子设为透明，视觉由顶层 Overlay 接管 🚨
-                                                alpha = 0f
-                                            }
-                                            currentState is DragState.Settling && currentState.ruleId == rule.id -> {
-                                                // 🚨 核心修复：正在落地的原位格子设为透明，视觉由顶层 Overlay 接管 🚨
-                                                alpha = 0f
-                                            }
-                                            else -> {
-                                                alpha = 1f
-                                                val isCommitting = (currentState as? DragState.Settling)?.isCommitting == true
-
-                                                if (isCommitting || currentState is DragState.Idle) {
-                                                    translationX = 0f
-                                                    translationY = 0f
-                                                } else {
-                                                    translationX = animatedDisplacedOffset.x.toFloat()
-                                                    translationY = animatedDisplacedOffset.y.toFloat()
-                                                }
-                                            }
+                                        if ((currentState is DragState.Dragging && currentState.ruleId == rule.id) ||
+                                            (currentState is DragState.Settling && currentState.ruleId == rule.id)) {
+                                            // ✅ 核心：正在拖或飞的那个本体隐藏，视觉由 Overlay 接管
+                                            alpha = 0f
+                                        } else {
+                                            alpha = 1f
+                                            // ✅ 核心 3：删掉所有的 translationX/Y！
+                                            // 再也不需要手动偏移，animateItem 会处理一切
                                         }
                                     }
                                     .zIndex(when {
@@ -906,18 +839,30 @@ fun HomeScreen(
                                     )
                                 }
                                 is DragState.Settling -> {
-                                    // 落地逻辑：由于 Grid 可能已经滚动，我们需要获取目标位置最新的视口偏移
-                                    val rawTargetSlotPos = gridSlotOffsetForIndex(
-                                        layoutInfo = gridState.layoutInfo,
-                                        targetIndex = overlayState.targetIndex,
-                                        gridColumns = gridColumns,
-                                        horizontalSpacingPx = gridHorizontalSpacingPx
-                                    ) ?: overlayState.initialTargetSlot // 兜底使用松手那一刻的物理位置
+                                    // 直接使用目标卡片的实时位置，不依赖 visualDelta
+                                    val targetRule = renderedRules.getOrNull(overlayState.targetIndex)
+                                    val targetBounds = targetRule?.let { ruleBoundsById[it.id] }
 
-                                    IntOffset(
-                                        x = (rawTargetSlotPos.x + overlayState.visualDelta.x + settleOffsetX.value).roundToInt(),
-                                        y = (rawTargetSlotPos.y + overlayState.visualDelta.y + settleOffsetY.value).roundToInt()
-                                    )
+                                    if (targetBounds != null) {
+                                        // 使用目标卡片的实时边界 + 动画偏移
+                                        IntOffset(
+                                            x = (targetBounds.left + settleOffsetX.value).roundToInt(),
+                                            y = (targetBounds.top + settleOffsetY.value).roundToInt()
+                                        )
+                                    } else {
+                                        // 兜底：使用估算位置
+                                        val rawTargetSlotPos = gridSlotOffsetForIndex(
+                                            layoutInfo = gridState.layoutInfo,
+                                            targetIndex = overlayState.targetIndex,
+                                            gridColumns = gridColumns,
+                                            horizontalSpacingPx = gridHorizontalSpacingPx
+                                        ) ?: overlayState.initialTargetSlot
+
+                                        IntOffset(
+                                            x = (rawTargetSlotPos.x + overlayState.visualDelta.x + settleOffsetX.value).roundToInt(),
+                                            y = (rawTargetSlotPos.y + overlayState.visualDelta.y + settleOffsetY.value).roundToInt()
+                                        )
+                                    }
                                 }
                                 else -> IntOffset.Zero
                             }
@@ -1055,15 +1000,31 @@ private fun calculateDisplacedItemOffset(
 
     val currentInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
         ?: return IntOffset.Zero
+
+    // 优先使用可见项的实际位置
     val slotOffset = layoutInfo.visibleItemsInfo.firstOrNull { it.index == slotIndex }?.offset
-        ?: estimateGridSlotOffset(
-            currentInfo = currentInfo,
-            currentIndex = index,
-            targetIndex = slotIndex,
-            gridColumns = gridColumns,
-            horizontalSpacingPx = horizontalSpacingPx,
-            mainAxisSpacingPx = layoutInfo.mainAxisItemSpacing
-        )
+        ?: run {
+            // 估算时添加边界检查
+            val estimated = estimateGridSlotOffset(
+                currentInfo = currentInfo,
+                currentIndex = index,
+                targetIndex = slotIndex,
+                gridColumns = gridColumns,
+                horizontalSpacingPx = horizontalSpacingPx,
+                mainAxisSpacingPx = layoutInfo.mainAxisItemSpacing
+            )
+
+            // 验证估算结果的合理性
+            val maxOffset = layoutInfo.viewportEndOffset + currentInfo.size.height
+            val minOffset = layoutInfo.viewportStartOffset - currentInfo.size.height
+
+            if (estimated.y < minOffset || estimated.y > maxOffset) {
+                // 估算结果超出合理范围，返回零偏移（不移动）
+                return IntOffset.Zero
+            }
+
+            estimated
+        }
 
     return IntOffset(
         x = slotOffset.x - currentInfo.offset.x,
@@ -1250,20 +1211,6 @@ private fun Rect.containsPoint(point: Offset): Boolean {
             point.x < right &&
             point.y >= top &&
             point.y < bottom
-}
-
-private fun Rect.topLeftIntOffset(): IntOffset {
-    return IntOffset(
-        x = left.roundToInt(),
-        y = top.roundToInt()
-    )
-}
-
-private fun Rect.roundedIntSize(): IntSize {
-    return IntSize(
-        width = width.roundToInt(),
-        height = height.roundToInt()
-    )
 }
 
 private fun IntOffset.distance(): Float {

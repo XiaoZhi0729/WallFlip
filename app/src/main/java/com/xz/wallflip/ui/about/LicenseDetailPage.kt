@@ -2,15 +2,20 @@ package com.xz.wallflip.ui.about
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import com.xz.wallflip.navigation.path.NavPath
@@ -22,6 +27,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -43,32 +49,67 @@ private val licenseItems = listOf(
         url = "https://github.com/YuKongA/Compose-Miuix-UI",
     ),
     LicenseEntry(
+        name = "Jetpack Compose",
+        description = "Android 现代声明式 UI 框架",
+        author = "Google",
+        license = "Apache-2.0",
+        url = "https://developer.android.com/jetpack/compose",
+    ),
+    LicenseEntry(
+        name = "Room",
+        description = "Android 本地数据库持久化框架",
+        author = "Google",
+        license = "Apache-2.0",
+        url = "https://developer.android.com/jetpack/androidx/releases/room",
+    ),
+    LicenseEntry(
+        name = "WorkManager",
+        description = "Android 后台任务调度框架",
+        author = "Google",
+        license = "Apache-2.0",
+        url = "https://developer.android.com/jetpack/androidx/releases/work",
+    ),
+    LicenseEntry(
         name = "Coil",
         description = "Kotlin 协程图片加载库",
-        author = "Colin White",
+        author = "Coil Contributors",
         license = "Apache-2.0",
         url = "https://github.com/coil-kt/coil",
     ),
     LicenseEntry(
-        name = "Okio",
-        description = "高效 I/O 库",
-        author = "Jesse Wilson",
+        name = "Haze",
+        description = "Compose 毛玻璃模糊效果库",
+        author = "Chris Banes",
         license = "Apache-2.0",
-        url = "https://github.com/square/okio",
+        url = "https://github.com/chrisbanes/haze",
+    ),
+    LicenseEntry(
+        name = "Gson",
+        description = "Google JSON 序列化/反序列化库",
+        author = "Google",
+        license = "Apache-2.0",
+        url = "https://github.com/google/gson",
+    ),
+    LicenseEntry(
+        name = "Kotlinx Serialization",
+        description = "Kotlin 官方序列化框架",
+        author = "JetBrains",
+        license = "Apache-2.0",
+        url = "https://github.com/Kotlin/kotlinx.serialization",
+    ),
+    LicenseEntry(
+        name = "Navigation3",
+        description = "Compose 导航框架",
+        author = "JetBrains",
+        license = "Apache-2.0",
+        url = "https://github.com/JetBrains/compose-multiplatform",
     ),
     LicenseEntry(
         name = "Kotlin",
-        description = "由 JetBrains 开发的现代编程语言",
-        author = "Andrey Breslav",
+        description = "现代编程语言",
+        author = "JetBrains",
         license = "Apache-2.0",
         url = "https://github.com/JetBrains/kotlin",
-    ),
-    LicenseEntry(
-        name = "Android Jetpack",
-        description = "Room + WorkManager + Compose 等核心框架",
-        author = "Google",
-        license = "Apache-2.0",
-        url = "https://developer.android.com/jetpack",
     ),
 )
 
@@ -77,57 +118,83 @@ fun LicenseDetailPage(
     nav: NavPath<com.xz.wallflip.navigation.Screen>
 ) {
     val uriHandler = LocalUriHandler.current
+    val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberTopBarBlurBackdrop()
+    val layoutDirection = LocalLayoutDirection.current
 
     Scaffold(
         topBar = {
             BlurredTopBar(backdrop = backdrop) {
                 TopAppBar(
-                title = "开源项目使用",
-                color = androidx.compose.ui.graphics.Color.Transparent,
-                navigationIcon = {
-                    IconButton(onClick = { nav.pop() }) {
-                        Icon(MiuixIcons.Back, contentDescription = "返回")
-                    }
-                },
+                    title = "开源项目使用",
+                    largeTitle = "开源项目使用",
+                    scrollBehavior = scrollBehavior,
+                    color = androidx.compose.ui.graphics.Color.Transparent,
+                    navigationIcon = {
+                        IconButton(onClick = { nav.pop() }) {
+                            Icon(MiuixIcons.Back, contentDescription = "返回")
+                        }
+                    },
                 )
             }
         },
-    ) { padding ->
-        LazyColumn(
+    ) { paddingValues ->
+        // 计算 contentPadding（排除 top）
+        val contentPadding = PaddingValues(
+            start = paddingValues.calculateStartPadding(layoutDirection),
+            end = paddingValues.calculateEndPadding(layoutDirection),
+            bottom = paddingValues.calculateBottomPadding(),
+        )
+
+        // 外层 Box：backdrop 层
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MiuixTheme.colorScheme.background)
                 .layerBackdrop(backdrop)
-                .padding(padding),
         ) {
-            item {
-                Box(modifier = Modifier.height(12.dp))
-            }
-
-            licenseItems.forEachIndexed { index, item ->
-                item(key = "license_$index") {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .padding(bottom = if (index < licenseItems.lastIndex) 0.dp else 0.dp),
-                    ) {
-                        ArrowPreference(
-                            title = item.name,
-                            summary = "${item.description}\n许可: ${item.license} — ${item.author}",
-                            onClick = { uriHandler.openUri(item.url) },
-                        )
+            // 中层 Box：padding 层
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(contentPadding)
+            ) {
+                // 内层：滚动内容
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    contentPadding = PaddingValues(top = paddingValues.calculateTopPadding())
+                ) {
+                    item {
+                        Box(modifier = Modifier.height(12.dp))
                     }
 
-                    if (index < licenseItems.lastIndex) {
+                    licenseItems.forEachIndexed { index, item ->
+                        item(key = "license_$index") {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp)
+                                    .padding(bottom = if (index < licenseItems.lastIndex) 0.dp else 0.dp),
+                            ) {
+                                ArrowPreference(
+                                    title = item.name,
+                                    summary = "${item.description}\n许可: ${item.license} — ${item.author}",
+                                    onClick = { uriHandler.openUri(item.url) },
+                                )
+                            }
+
+                            if (index < licenseItems.lastIndex) {
+                                Box(modifier = Modifier.height(12.dp))
+                            }
+                        }
+                    }
+
+                    item {
                         Box(modifier = Modifier.height(12.dp))
                     }
                 }
-            }
-
-            item {
-                Box(modifier = Modifier.height(12.dp))
             }
         }
     }

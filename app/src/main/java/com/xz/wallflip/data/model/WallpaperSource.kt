@@ -1,9 +1,13 @@
 package com.xz.wallflip.data.model
 
 import android.net.Uri
+import kotlinx.serialization.Serializable
 
+@Serializable
 sealed class WallpaperSource {
+    @Serializable
     data class LocalImage(
+        @Serializable(with = UriSerializer::class)
         val uri: Uri,
         val portraitTransform: WallpaperTransform = WallpaperTransform.Default,
         val landscapeTransform: WallpaperTransform = WallpaperTransform.Default
@@ -24,11 +28,14 @@ sealed class WallpaperSource {
         }
     }
 
+    @Serializable
     data class NetworkImage(val url: String) : WallpaperSource()
 
+    @Serializable
     data class SolidColor(val color: Int) : WallpaperSource()
 }
 
+@Serializable
 data class WallpaperTransform(
     val scale: Float = 1f,
     val offsetX: Float = 0f,

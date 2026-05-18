@@ -13,8 +13,11 @@ import androidx.work.WorkManager
 import com.xz.wallflip.data.local.AppDatabase
 import com.xz.wallflip.data.model.TriggerCondition
 import com.xz.wallflip.data.model.WallpaperRule
+import com.xz.wallflip.data.preferences.AppPreferences
+import com.xz.wallflip.data.preferences.WallpaperMode
 import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.data.sunrise.SunriseCalculator
+import com.xz.wallflip.domain.livewallpaper.LiveWallpaperState
 import com.xz.wallflip.domain.wallpaper.WallpaperSetter
 import com.xz.wallflip.util.LocationHelper
 import java.time.LocalDate
@@ -28,6 +31,7 @@ class WallpaperScheduler(
     private val repository: RuleRepository
 ) {
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private val appPreferences = AppPreferences(context)
 
     companion object {
         private const val TAG = "WallFlip_Scheduler"
@@ -65,11 +69,17 @@ class WallpaperScheduler(
     }
 
     private suspend fun applyCurrentWallpaper(rule: WallpaperRule) {
-        val wallpaperSetter = com.xz.wallflip.domain.wallpaper.WallpaperSetter(context)
+        val isLiveWallpaperMode = appPreferences.wallpaperMode == WallpaperMode.LIVE_WALLPAPER
 
         when (val trigger = rule.trigger) {
             is TriggerCondition.FixedTime -> {
-                wallpaperSetter.setWallpaper(rule.dayWallpaper)
+                if (isLiveWallpaperMode) {
+                    LiveWallpaperState.saveCurrentWallpaper(context, rule.dayWallpaper)
+                    LiveWallpaperState.notifyUpdate(context)
+                } else {
+                    val wallpaperSetter = WallpaperSetter(context)
+                    wallpaperSetter.setWallpaper(rule.dayWallpaper)
+                }
             }
             is TriggerCondition.DayNightMode -> {
                 val isDay = isDaytime(trigger) ?: true
@@ -78,7 +88,15 @@ class WallpaperScheduler(
                 } else {
                     rule.nightWallpaper ?: rule.dayWallpaper
                 }
-                wallpaperSetter.setWallpaper(wallpaper)
+                if (isLiveWallpaperMode) {
+                    Log.d(TAG, "applyRule: Saving wallpaper to LiveWallpaperState: $wallpaper")
+                    LiveWallpaperState.saveCurrentWallpaper(context, wallpaper)
+                    LiveWallpaperState.notifyUpdate(context)
+                    Log.d(TAG, "applyRule: LiveWallpaperState updated")
+                } else {
+                    val wallpaperSetter = WallpaperSetter(context)
+                    wallpaperSetter.setWallpaper(wallpaper)
+                }
             }
             TriggerCondition.SystemThemeMode -> {
                 val wallpaper = if (isSystemInDarkMode()) {
@@ -86,7 +104,15 @@ class WallpaperScheduler(
                 } else {
                     rule.dayWallpaper
                 }
-                wallpaperSetter.setWallpaper(wallpaper)
+                if (isLiveWallpaperMode) {
+                    Log.d(TAG, "applyRule: Saving wallpaper to LiveWallpaperState: $wallpaper")
+                    LiveWallpaperState.saveCurrentWallpaper(context, wallpaper)
+                    LiveWallpaperState.notifyUpdate(context)
+                    Log.d(TAG, "applyRule: LiveWallpaperState updated")
+                } else {
+                    val wallpaperSetter = WallpaperSetter(context)
+                    wallpaperSetter.setWallpaper(wallpaper)
+                }
             }
         }
     }
@@ -294,6 +320,12 @@ class WallpaperScheduler(
 
     suspend fun applyLockScreenWallpaper(ruleId: Long): Result<Unit> {
         Log.i(TAG, "applyLockScreenWallpaper: ruleId=$ruleId")
+
+        // Live Wallpaper 模式下禁用锁屏切换
+        if (appPreferences.wallpaperMode == WallpaperMode.LIVE_WALLPAPER) {
+            Log.i(TAG, "applyLockScreenWallpaper: skipped in Live Wallpaper mode")
+            return Result.success(Unit)
+        }
 
         val rule = repository.getRuleById(ruleId)
         if (rule == null) {

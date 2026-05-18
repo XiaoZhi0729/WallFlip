@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.xz.wallflip.data.preferences.AppPreferences
+import com.xz.wallflip.data.preferences.WallpaperMode
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Close
@@ -305,11 +307,19 @@ fun RuleEditorScreen(
                         .padding(horizontal = 12.dp)
                         .padding(bottom = 12.dp)
                 ) {
+                    val appPreferences = remember { AppPreferences(context) }
+                    val isLiveWallpaperMode = remember { appPreferences.wallpaperMode == WallpaperMode.LIVE_WALLPAPER }
+
                     SwitchPreference(
                         checked = lockScreenChangeEnabled,
                         onCheckedChange = { viewModel.updateLockScreenChangeEnabled(it) },
                         title = "锁屏后更换壁纸",
-                        summary = "屏幕锁定后更换为深色模式壁纸（含锁屏界面）"
+                        summary = if (isLiveWallpaperMode) {
+                            "Live Wallpaper 模式下此功能已禁用"
+                        } else {
+                            "屏幕锁定后更换为深色模式壁纸（含锁屏界面）"
+                        },
+                        enabled = !isLiveWallpaperMode
                     )
                 }
             }

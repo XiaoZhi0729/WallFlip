@@ -102,7 +102,6 @@ import top.yukonga.miuix.kmp.theme.miuixShape
 fun AboutPage(
     nav: NavPath<com.xz.wallflip.navigation.Screen>,
     padding: PaddingValues,
-    onNavigateToAppIntro: () -> Unit = {}
 ) {
     val topAppBarScrollBehavior = MiuixScrollBehavior()
     val lazyListState = rememberLazyListState()
@@ -230,7 +229,6 @@ fun AboutPage(
             currentConfigValue = currentConfigValue,
             logoBlend = logoBlend,
             onLogoHeightChanged = { logoHeightPx = it },
-            onNavigateToAppIntro = onNavigateToAppIntro,
             onNavigateToLicense = {
                 nav.push(com.xz.wallflip.navigation.Screen.LicenseDetail, NavTransitionType.SwipeRight)
             },
@@ -281,7 +279,6 @@ private fun AboutContent(
     currentConfigValue: List<BlendColorEntry>,
     logoBlend: List<BlendColorEntry>,
     onLogoHeightChanged: (Int) -> Unit,
-    onNavigateToAppIntro: () -> Unit,
     onNavigateToLicense: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -460,34 +457,8 @@ private fun AboutContent(
                         .padding(bottom = scrollPadding.calculateBottomPadding()),
                 ) {
                     Card(
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                            .textureBlur(
-                                backdrop = textureState.backdrop,
-                                shape = SmoothRoundedCornerShape(16.dp),
-                                blurRadius = textureState.blurRadius,
-                                noiseCoefficient = textureState.noiseCoefficient,
-                                colors = BlurColors(
-                                    blendColors = currentConfigValue,
-                                    brightness = textureState.brightness,
-                                    contrast = textureState.contrast,
-                                    saturation = textureState.saturation,
-                                ),
-                                enabled = textureState.blurEnable,
-                            ),
-                        colors = CardDefaults.defaultColors(
-                            if (textureState.blurEnable) Color.Transparent else colorScheme.surfaceContainer,
-                            Color.Transparent,
-                        ),
-                    ) {
-                        ArrowPreference(
-                            title = "应用简介",
-                            onClick = onNavigateToAppIntro,
-                        )
-                    }
-                    Card(
                         modifier = Modifier
                             .padding(horizontal = 12.dp)
-                            .padding(top = 12.dp)
                             .textureBlur(
                                 backdrop = textureState.backdrop,
                                 shape = SmoothRoundedCornerShape(16.dp),

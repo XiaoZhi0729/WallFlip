@@ -10,6 +10,9 @@ import com.xz.wallflip.domain.scheduler.ConfigurationChangeReceiver
 import com.xz.wallflip.domain.scheduler.DailyUpdateWorker
 import com.xz.wallflip.domain.scheduler.ScreenOffReceiver
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
+import com.xz.wallflip.service.KeepAliveService
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 class WallFlipApp : Application() {
@@ -22,9 +25,16 @@ class WallFlipApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        KeepAliveService.start(this)
         scheduleDailyUpdate()
         screenOffReceiver = ScreenOffReceiver.register(this)
         configurationChangeReceiver = ConfigurationChangeReceiver.register(this)
+
+        // 重新调度所有规则，确保即使进程重启后闹钟依然有效
+        MainScope().launch {
+            val rules = repository.getEnabledRules()
+            scheduler.rescheduleAllRules(rules)
+        }
     }
 
     override fun onTerminate() {
