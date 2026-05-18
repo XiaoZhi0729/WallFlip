@@ -56,6 +56,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -117,6 +118,30 @@ fun WallpaperDualCropEditor(
         val hasWallpaper = currentState.uri != null
 
         val context = LocalContext.current
+        val configuration = LocalConfiguration.current
+        val cropTarget = remember(
+            configuration.smallestScreenWidthDp,
+            configuration.screenWidthDp,
+            configuration.screenHeightDp
+        ) {
+            val isLargeScreen = configuration.smallestScreenWidthDp >= 600
+            val isLandscapeWindow = configuration.screenWidthDp > configuration.screenHeightDp
+            if (isLargeScreen && isLandscapeWindow) {
+                WallpaperCropTarget.Landscape
+            } else {
+                WallpaperCropTarget.Portrait
+            }
+        }
+        val previewAspectRatio = remember(cropTarget, configuration.screenWidthDp, configuration.screenHeightDp) {
+            if (cropTarget == WallpaperCropTarget.Landscape) {
+                val width = configuration.screenWidthDp.toFloat()
+                val height = configuration.screenHeightDp.toFloat()
+                if (width > 0f && height > 0f) width / height else 16f / 9f
+            } else {
+                9f / 19.5f
+            }
+        }
+        val currentTransform = currentState.transformFor(cropTarget)
         var showEffectSheet by remember { mutableStateOf(false) }
 
         val elementAlpha by animateFloatAsState(
@@ -206,18 +231,19 @@ fun WallpaperDualCropEditor(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(9f / 19.5f)
+                        .aspectRatio(previewAspectRatio)
                         .clip(screenShape)
                         .background(MiuixTheme.colorScheme.surfaceContainer)
                 ) {
                     TransformableWallpaperPreview(
                         uri = pageState.uri,
-                        transform = pageState.transform,
+                        target = cropTarget,
+                        transform = pageState.transformFor(cropTarget),
                         onTransformChange = {
                             if (page == 0) {
-                                viewModel.updateDayTransform(it)
+                                viewModel.updateDayTransform(cropTarget, it)
                             } else {
-                                viewModel.updateNightTransform(it)
+                                viewModel.updateNightTransform(cropTarget, it)
                             }
                         },
                         modifier = Modifier.fillMaxSize()
@@ -323,12 +349,13 @@ fun WallpaperDualCropEditor(
             ) {
                 EditorChip(
                     text = "取消",
+                    backgroundColor = Color(0xFF3E3E3E),
                     onClick = { nav.pop() },
                     onTextBottomPositioned = { topButtonTextBottomPx = it }
                 )
                 EditorChip(
                     text = "应用",
-                    backgroundColor = if (hasWallpaper) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceVariant,
+                    backgroundColor = if (hasWallpaper) Color(0xFF3382FF) else Color(0xFF3382FF).copy(alpha = 0.5f),
                     onTextBottomPositioned = {
                         topButtonTextBottomPx = maxOf(topButtonTextBottomPx, it)
                     },
@@ -344,10 +371,10 @@ fun WallpaperDualCropEditor(
 
         EffectSheet(
             show = showEffectSheet,
-            transform = currentState.transform,
+            transform = currentTransform,
             onDismiss = { showEffectSheet = false },
-            onBrightnessChange = { viewModel.updateBrightness(pagerState.currentPage, it) },
-            onBlurChange = { viewModel.updateBlurLevel(pagerState.currentPage, it) }
+            onBrightnessChange = { viewModel.updateBrightness(pagerState.currentPage, cropTarget, it) },
+            onBlurChange = { viewModel.updateBlurLevel(pagerState.currentPage, cropTarget, it) }
         )
     }
 }
@@ -527,6 +554,7 @@ private fun blurIndexForRadius(radius: Float): Int {
 @Composable
 private fun TransformableWallpaperPreview(
     uri: Uri?,
+    target: WallpaperCropTarget,
     transform: WallpaperTransform,
     onTransformChange: (WallpaperTransform) -> Unit,
     modifier: Modifier = Modifier
@@ -561,7 +589,7 @@ private fun TransformableWallpaperPreview(
         }
     }
 
-    LaunchedEffect(uri, containerSize) {
+    LaunchedEffect(uri, target, containerSize) {
         if (!isGestureActive && containerSize.width > 0 && containerSize.height > 0) {
             val clampedTransform = latestTransform.clampToPreviewBounds()
             if (clampedTransform != latestTransform) {
@@ -573,7 +601,7 @@ private fun TransformableWallpaperPreview(
     Box(
         modifier = modifier
             .onSizeChanged { containerSize = it }
-            .pointerInput(uri) {
+            .pointerInput(uri, target) {
                 var gestureTransform = latestTransform
 
                 detectTwoFingerPanZoomGestures(

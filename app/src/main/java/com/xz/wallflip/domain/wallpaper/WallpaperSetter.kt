@@ -157,12 +157,17 @@ class WallpaperSetter(private val context: Context) {
             val rawBitmap = result.image.toBitmap()
             val targetWidth = wallpaperManager.desiredMinimumWidth.takeIf { it > 0 } ?: 1080
             val targetHeight = wallpaperManager.desiredMinimumHeight.takeIf { it > 0 } ?: 1920
+            val transform = if (targetHeight >= targetWidth) {
+                source.portraitTransform
+            } else {
+                source.landscapeTransform
+            }
             return try {
                 WallpaperRenderer.renderBitmap(
                     source = rawBitmap,
                     targetWidth = targetWidth,
                     targetHeight = targetHeight,
-                    transform = source.portraitTransform
+                    transform = transform
                 )
             } finally {
                 rawBitmap.recycle()

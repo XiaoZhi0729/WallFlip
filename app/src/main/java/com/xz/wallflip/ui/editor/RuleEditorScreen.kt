@@ -22,6 +22,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.icon.extended.Photos
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -152,16 +153,17 @@ fun RuleEditorScreen(
                                     sharedKey = sharedKeyDay
                                 )
                             },
+                            placeholderIcon = MiuixIcons.Photos,
                             modifier = Modifier.fillMaxWidth()
                         )
-                    }
+                        }
 
-                    val sharedKeyNight = "wallpaper_picker_night_${viewModel.ruleId ?: "new"}"
-                    NavSharedElement(
+                        val sharedKeyNight = "wallpaper_picker_night_${viewModel.ruleId ?: "new"}"
+                        NavSharedElement(
                         key = sharedKeyNight,
                         cornerRadius = 12.dp,
                         modifier = Modifier.weight(1f)
-                    ) {
+                        ) {
                         WallpaperPickerCard(
                             source = nightWallpaper,
                             label = getNightWallpaperLabel(triggerType),
@@ -172,9 +174,9 @@ fun RuleEditorScreen(
                                     sharedKey = sharedKeyNight
                                 )
                             },
+                            placeholderIcon = MiuixIcons.Photos,
                             modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                        )                    }
                 }
             }
 
@@ -393,7 +395,8 @@ fun WallpaperPickerCard(
     source: WallpaperSource?,
     label: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    placeholderIcon: androidx.compose.ui.graphics.vector.ImageVector = MiuixIcons.Photos
 ) {
     Column(
         modifier = modifier,
@@ -406,7 +409,8 @@ fun WallpaperPickerCard(
                 modifier = Modifier.fillMaxWidth(),
                 size = null,
                 onClick = onClick,
-                useTransform = false
+                useTransform = false,
+                placeholderIcon = placeholderIcon
             )
         } else {
             Box(
@@ -425,7 +429,8 @@ fun WallpaperPickerCard(
                     onClick = onClick,
                     showBorder = false,
                     showBackground = true,
-                    useTransform = true
+                    useTransform = true,
+                    placeholderIcon = placeholderIcon
                 )
             }
         }

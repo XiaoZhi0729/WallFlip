@@ -15,6 +15,11 @@ private const val MinBrightness = -0.5f
 private const val MaxBrightness = 0.5f
 private val BlurLevels = floatArrayOf(0f, 6f, 12f, 18f, 24f)
 
+enum class WallpaperCropTarget {
+    Portrait,
+    Landscape
+}
+
 class WallpaperDualCropViewModel(
     private val repository: RuleRepository?,
     private val ruleId: Long?,
@@ -32,13 +37,40 @@ class WallpaperDualCropViewModel(
 
     data class PageEditState(
         val uri: Uri?,
-        val transform: WallpaperTransform
-    )
+        val portraitTransform: WallpaperTransform,
+        val landscapeTransform: WallpaperTransform
+    ) {
+        fun transformFor(target: WallpaperCropTarget): WallpaperTransform {
+            return when (target) {
+                WallpaperCropTarget.Portrait -> portraitTransform
+                WallpaperCropTarget.Landscape -> landscapeTransform
+            }
+        }
 
-    private val _dayEditState = MutableStateFlow(PageEditState(null, WallpaperTransform.Default))
+        fun withTransform(target: WallpaperCropTarget, transform: WallpaperTransform): PageEditState {
+            return when (target) {
+                WallpaperCropTarget.Portrait -> copy(portraitTransform = transform)
+                WallpaperCropTarget.Landscape -> copy(landscapeTransform = transform)
+            }
+        }
+    }
+
+    private val _dayEditState = MutableStateFlow(
+        PageEditState(
+            uri = null,
+            portraitTransform = WallpaperTransform.Default,
+            landscapeTransform = WallpaperTransform.Default
+        )
+    )
     val dayEditState: StateFlow<PageEditState> = _dayEditState.asStateFlow()
 
-    private val _nightEditState = MutableStateFlow(PageEditState(null, WallpaperTransform.Default))
+    private val _nightEditState = MutableStateFlow(
+        PageEditState(
+            uri = null,
+            portraitTransform = WallpaperTransform.Default,
+            landscapeTransform = WallpaperTransform.Default
+        )
+    )
     val nightEditState: StateFlow<PageEditState> = _nightEditState.asStateFlow()
 
     init {
@@ -70,58 +102,64 @@ class WallpaperDualCropViewModel(
         (dayWallpaper as? WallpaperSource.LocalImage)?.let { img ->
             _dayEditState.value = PageEditState(
                 uri = img.uri,
-                transform = img.portraitTransform
+                portraitTransform = img.portraitTransform,
+                landscapeTransform = img.landscapeTransform
             )
         }
         (nightWallpaper as? WallpaperSource.LocalImage)?.let { img ->
             _nightEditState.value = PageEditState(
                 uri = img.uri,
-                transform = img.portraitTransform
+                portraitTransform = img.portraitTransform,
+                landscapeTransform = img.landscapeTransform
             )
         }
     }
 
-    fun updateDayTransform(transform: WallpaperTransform) {
-        _dayEditState.value = _dayEditState.value.copy(transform = transform)
+    fun updateDayTransform(target: WallpaperCropTarget, transform: WallpaperTransform) {
+        _dayEditState.value = _dayEditState.value.withTransform(target, transform)
     }
 
-    fun updateNightTransform(transform: WallpaperTransform) {
-        _nightEditState.value = _nightEditState.value.copy(transform = transform)
+    fun updateNightTransform(target: WallpaperCropTarget, transform: WallpaperTransform) {
+        _nightEditState.value = _nightEditState.value.withTransform(target, transform)
     }
 
-    fun toggleBlur(currentPage: Int) {
+    fun toggleBlur(currentPage: Int, target: WallpaperCropTarget) {
         val current = if (currentPage == 0) {
-            _dayEditState.value.transform
+            _dayEditState.value.transformFor(target)
         } else {
-            _nightEditState.value.transform
+            _nightEditState.value.transformFor(target)
         }
-        updateBlurLevel(currentPage, nextBlurRadius(current.blurRadius))
+        updateBlurLevel(currentPage, target, nextBlurRadius(current.blurRadius))
     }
 
-    fun updateBlurLevel(currentPage: Int, blurRadius: Float) {
+    fun updateBlurLevel(currentPage: Int, target: WallpaperCropTarget, blurRadius: Float) {
         if (currentPage == 0) {
-            val current = _dayEditState.value.transform
-            _dayEditState.value = _dayEditState.value.copy(
-                transform = current.copy(blurRadius = blurRadius.coerceIn(BlurLevels.first(), BlurLevels.last()))
+            val current = _dayEditState.value.transformFor(target)
+            _dayEditState.value = _dayEditState.value.withTransform(
+                target,
+                current.copy(blurRadius = blurRadius.coerceIn(BlurLevels.first(), BlurLevels.last()))
             )
         } else {
-            val current = _nightEditState.value.transform
-            _nightEditState.value = _nightEditState.value.copy(
-                transform = current.copy(blurRadius = blurRadius.coerceIn(BlurLevels.first(), BlurLevels.last()))
+            val current = _nightEditState.value.transformFor(target)
+            _nightEditState.value = _nightEditState.value.withTransform(
+                target,
+                current.copy(blurRadius = blurRadius.coerceIn(BlurLevels.first(), BlurLevels.last()))
             )
         }
     }
 
-    fun updateBrightness(currentPage: Int, brightness: Float) {
+    fun updateBrightness(currentPage: Int, target: WallpaperCropTarget, brightness: Float) {
         if (currentPage == 0) {
-            val current = _dayEditState.value.transform
-            _dayEditState.value = _dayEditState.value.copy(
-                transform = current.copy(brightness = brightness.coerceIn(MinBrightness, MaxBrightness))
+            val current = _dayEditState.value.transformFor(target)
+            _dayEditState.value = _dayEditState.value.withTransform(
+                target,
+                current.copy(brightness = brightness.coerceIn(MinBrightness, MaxBrightness))
             )
         } else {
-            val current = _nightEditState.value.transform
-            _nightEditState.value = _nightEditState.value.copy(
-                transform = current.copy(brightness = brightness.coerceIn(MinBrightness, MaxBrightness))
+            val current = _nightEditState.value.transformFor(target)
+            _nightEditState.value = _nightEditState.value.withTransform(
+                target,
+                current.copy(brightness = brightness.coerceIn(MinBrightness, MaxBrightness))
             )
         }
     }
@@ -137,14 +175,16 @@ class WallpaperDualCropViewModel(
     fun replaceDayImage(uri: Uri) {
         _dayEditState.value = _dayEditState.value.copy(
             uri = uri,
-            transform = WallpaperTransform.Default
+            portraitTransform = WallpaperTransform.Default,
+            landscapeTransform = WallpaperTransform.Default
         )
     }
 
     fun replaceNightImage(uri: Uri) {
         _nightEditState.value = _nightEditState.value.copy(
             uri = uri,
-            transform = WallpaperTransform.Default
+            portraitTransform = WallpaperTransform.Default,
+            landscapeTransform = WallpaperTransform.Default
         )
     }
 
@@ -176,7 +216,8 @@ private fun WallpaperDualCropViewModel.PageEditState.toLocalImage(): WallpaperSo
     return uri?.let {
         WallpaperSource.LocalImage(
             uri = it,
-            portraitTransform = transform.clampForSave()
+            portraitTransform = portraitTransform.clampForSave(),
+            landscapeTransform = landscapeTransform.clampForSave()
         )
     }
 }
