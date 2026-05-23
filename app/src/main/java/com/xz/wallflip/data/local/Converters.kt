@@ -13,10 +13,7 @@ object Converters {
 
     fun ruleEntityToModel(entity: RuleEntity): WallpaperRule {
         val trigger = when (entity.triggerType) {
-            "day_night" -> TriggerCondition.DayNightMode(
-                sunriseOffsetMinutes = entity.sunriseOffsetMinutes,
-                sunsetOffsetMinutes = entity.sunsetOffsetMinutes
-            )
+            "day_night" -> TriggerCondition.SystemThemeMode
             "system_theme" -> TriggerCondition.SystemThemeMode
             "fixed_time" -> TriggerCondition.FixedTime(
                 time = LocalTime.parse(entity.triggerTime ?: "00:00")
@@ -28,7 +25,9 @@ object Converters {
             "local" -> WallpaperSource.LocalImage(
                 uri = Uri.parse(entity.dayWallpaperUri ?: ""),
                 portraitTransform = transformFromString(entity.dayWallpaperPortraitTransform),
-                landscapeTransform = transformFromString(entity.dayWallpaperLandscapeTransform)
+                landscapeTransform = transformFromString(entity.dayWallpaperLandscapeTransform),
+                renderedCachePath = entity.dayWallpaperRenderedCachePath,
+                renderedLandscapeCachePath = entity.dayWallpaperRenderedLandscapeCachePath
             )
             "url" -> WallpaperSource.NetworkImage(
                 url = entity.dayWallpaperUri ?: ""
@@ -44,7 +43,9 @@ object Converters {
                 "local" -> WallpaperSource.LocalImage(
                     uri = Uri.parse(entity.nightWallpaperUri ?: ""),
                     portraitTransform = transformFromString(entity.nightWallpaperPortraitTransform),
-                    landscapeTransform = transformFromString(entity.nightWallpaperLandscapeTransform)
+                    landscapeTransform = transformFromString(entity.nightWallpaperLandscapeTransform),
+                    renderedCachePath = entity.nightWallpaperRenderedCachePath,
+                    renderedLandscapeCachePath = entity.nightWallpaperRenderedLandscapeCachePath
                 )
                 "url" -> WallpaperSource.NetworkImage(
                     url = entity.nightWallpaperUri ?: ""
@@ -71,9 +72,6 @@ object Converters {
 
     fun ruleModelToEntity(model: WallpaperRule): RuleEntity {
         val (triggerType, triggerTime, sunriseOffset, sunsetOffset) = when (val trigger = model.trigger) {
-            is TriggerCondition.DayNightMode -> {
-                Tuple4("day_night", null, trigger.sunriseOffsetMinutes, trigger.sunsetOffsetMinutes)
-            }
             TriggerCondition.SystemThemeMode -> {
                 Tuple4("system_theme", null, 0, 0)
             }
@@ -111,11 +109,15 @@ object Converters {
             dayWallpaperColor = dayColor,
             dayWallpaperPortraitTransform = dayTransform?.portraitTransform?.toStorageString(),
             dayWallpaperLandscapeTransform = dayTransform?.landscapeTransform?.toStorageString(),
+            dayWallpaperRenderedCachePath = dayTransform?.renderedCachePath,
+            dayWallpaperRenderedLandscapeCachePath = dayTransform?.renderedLandscapeCachePath,
             nightWallpaperType = nightType,
             nightWallpaperUri = nightUri,
             nightWallpaperColor = nightColor,
             nightWallpaperPortraitTransform = nightTransform?.portraitTransform?.toStorageString(),
             nightWallpaperLandscapeTransform = nightTransform?.landscapeTransform?.toStorageString(),
+            nightWallpaperRenderedCachePath = nightTransform?.renderedCachePath,
+            nightWallpaperRenderedLandscapeCachePath = nightTransform?.renderedLandscapeCachePath,
             sortOrder = model.sortOrder,
             lockScreenChangeEnabled = model.lockScreenChangeEnabled,
             createdAt = model.createdAt
@@ -128,7 +130,7 @@ object Converters {
         val parts = raw?.split(",") ?: return WallpaperTransform.Default
         return when (parts.size) {
             4 -> WallpaperTransform(
-                scale = parts[0].toFloatOrNull() ?: 1f,
+                scale = (parts[0].toFloatOrNull() ?: 1f).coerceAtLeast(1f),
                 offsetX = parts[1].toFloatOrNull() ?: 0f,
                 offsetY = parts[2].toFloatOrNull() ?: 0f,
                 rotationDegrees = parts[3].toFloatOrNull() ?: 0f,
@@ -136,7 +138,7 @@ object Converters {
                 brightness = 0f
             )
             5 -> WallpaperTransform(
-                scale = parts[0].toFloatOrNull() ?: 1f,
+                scale = (parts[0].toFloatOrNull() ?: 1f).coerceAtLeast(1f),
                 offsetX = parts[1].toFloatOrNull() ?: 0f,
                 offsetY = parts[2].toFloatOrNull() ?: 0f,
                 rotationDegrees = parts[3].toFloatOrNull() ?: 0f,
@@ -144,7 +146,7 @@ object Converters {
                 brightness = 0f
             )
             6 -> WallpaperTransform(
-                scale = parts[0].toFloatOrNull() ?: 1f,
+                scale = (parts[0].toFloatOrNull() ?: 1f).coerceAtLeast(1f),
                 offsetX = parts[1].toFloatOrNull() ?: 0f,
                 offsetY = parts[2].toFloatOrNull() ?: 0f,
                 rotationDegrees = parts[3].toFloatOrNull() ?: 0f,

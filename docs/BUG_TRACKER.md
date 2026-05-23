@@ -51,48 +51,12 @@ bitmap?.recycle()  // 关键：确保回收
 }
 
  ---
-Bug #2: SunriseCalculator 域验证缺失 ✅ 已修复 (2026-05-15)
+Bug #2: 日出/日落计算模块缺陷 ✅ 已随功能下线移除 (2026-05-20)
 
-文件: app/src/main/java/com/xz/wallflip/data/sunrise/SunriseCalculator.kt
-位置: 第 48-53 行
-
-问题:
-- acos() 函数要求输入在 [-1, 1] 范围内
-- 在极地地区（纬度 > 66.5°）的极昼/极夜期间，计算结果会超出范围
-- 导致 NaN 或抛出异常，应用崩溃
-
-修复方案:
-1. 在调用 acos() 前计算参数值
-2. 使用 coerceIn(-1.0, 1.0) 限制范围
-3. 对于超出范围的情况，返回特殊的 SunTimes（极昼返回 00:00-23:59，极夜返回 12:00-12:00）
-4. 修改返回类型为 SunTimes?，无效输入返回 null
-
-代码示例:
-fun calculate(date: LocalDate, latitude: Double, longitude: Double): SunTimes? {
-if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
-return null
-}
-
-     // ... 现有计算逻辑 ...
-
-     val cosHourAngle = (cos(Math.toRadians(zenith)) -
-                         sin(Math.toRadians(latitude)) * sin(Math.toRadians(sunDeclination))) /
-                        (cos(Math.toRadians(latitude)) * cos(Math.toRadians(sunDeclination)))
-
-     // 域验证
-     if (cosHourAngle < -1.0 || cosHourAngle > 1.0) {
-         return if (cosHourAngle < -1.0) {
-             SunTimes(LocalTime.of(0, 0), LocalTime.of(23, 59))  // 极昼
-         } else {
-             SunTimes(LocalTime.of(12, 0), LocalTime.of(12, 0))  // 极夜
-         }
-     }
-
-     val hourAngle = Math.toDegrees(acos(cosHourAngle))
-     // ... 其余逻辑 ...
-}
-
-调用方修改: WallpaperScheduler.scheduleDayNightMode() 需要处理 null 返回值
+说明:
+- 原 `SunriseCalculator` 相关崩溃风险属于已移除的日出/日落切换功能。
+- 当前应用只保留固定时间触发与系统深浅色触发，不再计算日出/日落时间。
+- 旧 `day_night` 数据会迁移为 `system_theme`，避免升级后继续进入已删除路径。
 
  ---
 Bug #3: WallpaperScheduler 重复闹钟注册 ✅ 已修复 (2026-05-15)
@@ -334,17 +298,11 @@ pendingResult.finish()
 }
 
  ---
-Bug #13: 位置权限后台使用风险 ✅ 已修复 (2026-05-15)
+Bug #13: 后台位置权限风险 ✅ 已随功能下线移除 (2026-05-20)
 
-文件: app/src/main/java/com/xz/wallflip/domain/scheduler/WallpaperScheduler.kt
-位置: 第 164-170 行（scheduleDayNightMode）
-
-问题:
-- 后台 Worker 中调用 LocationHelper.getCurrentLocation()
-- 如果用户只授予"使用时允许"权限，后台获取位置会失败
-
-修复方案:
-在 LocationHelper 中添加后台位置权限检查，如果没有后台权限则只使用缓存位置，不尝试获取新位置
+说明:
+- 原风险来自后台日出/日落调度读取位置。
+- 日出/日落切换功能下线后，应用不再请求位置权限，也不再后台读取位置。
 
  ---
 t2 级别（中优先级 - 影响用户体验）
@@ -381,14 +339,11 @@ Bug #16: RuleDao 事务性能问题
  ---
 Bug #17-25: 其他中优先级问题
 
-- WallpaperDualCropViewModel 状态同步问题
-- SunriseCalculator 时间边界处理
+- 已删除的日出/日落计算模块相关问题
 - 网络图片加载无超时配置
-- SunriseCalculator 时区处理
 - WallpaperScheduler 空值检查
 - RuleEditorScreen/SettingsScreen 缺少 rememberSaveable
 - ImageHelper URI 路径解析不安全
-- LocationHelper 权限检查降级处理
 - SCHEDULE_EXACT_ALARM 权限处理不完整
 
  ---
@@ -410,7 +365,7 @@ Bug #26-33: 低优先级问题
 
 第一阶段（立即修复）
 
-1. Bug #2: SunriseCalculator 域验证（防止崩溃）
+1. Bug #2: 日出/日落计算模块缺陷（已随功能下线移除）
 2. Bug #1: Bitmap 内存泄漏（防止 OOM）
 3. Bug #3: 重复闹钟注册（核心功能）
 4. Bug #4: 字符串解析边界检查（防止崩溃）
@@ -436,7 +391,6 @@ Bug #26-33: 低优先级问题
 需要修改的核心文件:
 - app/src/main/java/com/xz/wallflip/domain/wallpaper/WallpaperSetter.kt
 - app/src/main/java/com/xz/wallflip/domain/wallpaper/WallpaperRenderer.kt
-- app/src/main/java/com/xz/wallflip/data/sunrise/SunriseCalculator.kt
 - app/src/main/java/com/xz/wallflip/domain/scheduler/WallpaperScheduler.kt
 - app/src/main/java/com/xz/wallflip/ui/home/HomeViewModel.kt
 - app/src/main/java/com/xz/wallflip/ui/editor/RuleEditorViewModel.kt
@@ -451,9 +405,8 @@ Bug #26-33: 低优先级问题
 t0 级别测试
 
 1. Bitmap 泄漏: 使用 Android Profiler 监控内存，连续切换壁纸 20 次，观察内存是否持续增长
-2. SunriseCalculator: 单元测试极地坐标（90°N, -90°N）和边界情况（66.5°N）
-3. 重复闹钟: 使用 adb shell dumpsys alarm 查看注册的闹钟数量
-4. 字符串解析: 单元测试空字符串、单字段、损坏数据
+2. 重复闹钟: 使用 adb shell dumpsys alarm 查看注册的闹钟数量
+3. 字符串解析: 单元测试空字符串、单字段、损坏数据
 
 t1 级别测试
 
@@ -466,7 +419,8 @@ t1 级别测试
 集成测试
 
 - 完整的换壁纸流程：创建规则 → 启用 → 等待触发 → 验证壁纸已更换
-- 日出日落模式：在不同纬度测试（赤道、温带、极地）
+- 固定时间触发：设置未来 1-2 分钟的规则并验证自动应用
+- 系统深浅色触发：切换系统浅色/深色模式并验证对应壁纸
 - 锁屏换壁纸：熄屏 → 等待延迟 → 点亮屏幕 → 验证锁屏壁纸
 
  ---
@@ -474,7 +428,6 @@ t1 级别测试
 
 高风险修改:
 - Bitmap 回收逻辑：需要确保不会过早回收仍在使用的 Bitmap
-- SunriseCalculator 返回类型改为可空：需要修改所有调用方
 - RuleDao 事务方法：需要确保原子性和数据一致性
 
 低风险修改:
@@ -483,7 +436,7 @@ t1 级别测试
 - PendingIntent 请求码：只是数值计算方式变化
 
 建议:
-1. 优先修复低风险的 t0 级别 bug（#2、#4）
+1. 优先修复低风险的 t0 级别 bug（#4）
 2. 为高风险修改编写完整的单元测试和集成测试
 3. 在测试设备上验证后再发布到生产环境
 4. 考虑分批发布，先修复 t0 和部分 t1，观察稳定性后再继续

@@ -2,7 +2,7 @@
 
 ## 项目概述
 
-WallFlip 是一款 Android 自动换壁纸应用，根据用户设定的时间或日出/日落时间自动更换系统壁纸。UI 使用 MIUIX 组件库（HyperOS 设计规范），通过 miuix-blur 实现毛玻璃效果、miuix-shapes 实现平滑圆角。
+WallFlip 是一款 Android 自动换壁纸应用，根据用户设定的固定时间或系统深浅色自动更换系统壁纸。UI 使用 MIUIX 组件库（HyperOS 设计规范），通过 miuix-blur 实现毛玻璃效果、miuix-shapes 实现平滑圆角。
 
 ## 技术栈
 
@@ -27,7 +27,7 @@ WallFlip 是一款 Android 自动换壁纸应用，根据用户设定的时间�
 ## 核心功能
 
 1. 定时换壁纸：用户可设定具体时间（如 08:00、18:00）自动切换壁纸
-2. 日出日落模式：基于用户位置的日出/日落时间自动切换壁纸
+2. 系统深浅色模式：跟随系统浅色/深色模式应用对应壁纸
 3. 壁纸源管理：本地图片、网络图片、纯色/渐变
 4. 多时段规则：支持创建多个换壁纸规则（如早晨/中午/傍晚/夜间各一套）
 5. 手动切换：即时预览并应用壁纸
@@ -49,8 +49,6 @@ app/src/main/java/com/xz/wallflip/
 │   │   └── RuleEntity
 │   ├── repository/
 │   │   └── RuleRepository
-│   └── sunrise/              # 日出日落计算
-│       └── SunriseCalculator # NOAA 算法本地计算
 ├── domain/
 │   ├── scheduler/            # 调度逻辑
 │   │   └── WallpaperScheduler # AlarmManager + WorkManager
@@ -75,7 +73,6 @@ app/src/main/java/com/xz/wallflip/
 │       ├── WallpaperThumbnail # textureBlur 毛玻璃缩略图
 │       └── RuleCard          # Card + blur 效果
 └── util/
-    ├── LocationHelper         # 位置获取
     └── PermissionHelper       # 权限处理
 ```
 
@@ -104,11 +101,9 @@ miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons", version.ref = "miu
 ## 权限需求
 
 - `android.permission.SET_WALLPAPER` — 设置壁纸（普通权限）
-- `android.permission.ACCESS_FINE_LOCATION` — GPS 位置（用于日出日落）
-- `android.permission.ACCESS_COARSE_LOCATION` — 网络位置（备用）
 - `android.permission.SCHEDULE_EXACT_ALARM` — 精确闹钟（用于定时切换）
 - `android.permission.POST_NOTIFICATIONS` — 通知权限（Android 13 运行时请求）
-- `android.permission.INTERNET` — 网络图片加载
+- `android.permission.INTERNET` — 网络图片加载*
 
 ## 数据库设计
 
@@ -119,9 +114,8 @@ miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons", version.ref = "miu
 | id | INTEGER PK | 规则 ID |
 | name | TEXT | 规则名称 |
 | enabled | INTEGER | 是否启用 (0/1) |
-| triggerType | TEXT | 触发类型: "fixed_time" / "sunrise" / "sunset" |
+| triggerType | TEXT | 触发类型: "fixed_time" / "system_theme" |
 | triggerTime | TEXT | 定时时间 (HH:mm)，仅 fixed_time |
-| triggerOffsetMinutes | INTEGER | 日出日落偏移（分钟），sunrise/sunset 专用 |
 | wallpaperType | TEXT | 壁纸类型: "local" / "url" / "color" |
 | wallpaperUri | TEXT | 本地图片 URI 或 URL |
 | wallpaperColor | INTEGER | 纯色值 (ARGB) |
@@ -205,19 +199,11 @@ MiuixTheme(
 
 ## 核心逻辑
 
-### 日出日落计算
-
-不依赖网络 API。使用 NOAA 天文算法本地计算日出日落时间，输入：日期 + 经纬度。
-
-公式参考：
-- https://edwilliams.org/sunrise_sunset_algorithm.htm
-- NOAA Solar Calculator
-
 ### 调度策略
 
 两种场景使用不同机制：
 - **精确定时**（如 08:00）：`AlarmManager.setExactAndAllowWhileIdle()` — 精确到分钟，Doze 模式下也能触发
-- **日出日落**：`WorkManager` 周期性任务 + 次日重新调度。每天凌晨计算当日日出日落时间后设置一次性闹钟。
+- **系统深浅色**：监听配置变化，在系统浅色/深色模式切换时立即应用对应壁纸
 
 ### 壁纸设置
 
@@ -249,3 +235,69 @@ Android 13+ 锁屏和桌面壁纸可独立设置（`WallpaperManager.FLAG_LOCK` 
 - **自定义缓动**（NavTransitionEasing.kt）：基于弹簧物理模型的缓动曲线
 
 详细参数和使用示例见 `docs/transition-animations/README.md`。优先复用这些实现以保证动画一致性和质量。
+
+# CLAUDE.md
+
+Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
+
+**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+
+## 1. Think Before Coding
+
+**Don't assume. Don't hide confusion. Surface tradeoffs.**
+
+Before implementing:
+- State your assumptions explicitly. If uncertain, ask.
+- If multiple interpretations exist, present them - don't pick silently.
+- If a simpler approach exists, say so. Push back when warranted.
+- If something is unclear, stop. Name what's confusing. Ask.
+
+## 2. Simplicity First
+
+**Minimum code that solves the problem. Nothing speculative.**
+
+- No features beyond what was asked.
+- No abstractions for single-use code.
+- No "flexibility" or "configurability" that wasn't requested.
+- No error handling for impossible scenarios.
+- If you write 200 lines and it could be 50, rewrite it.
+
+Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+
+## 3. Surgical Changes
+
+**Touch only what you must. Clean up only your own mess.**
+
+When editing existing code:
+- Don't "improve" adjacent code, comments, or formatting.
+- Don't refactor things that aren't broken.
+- Match existing style, even if you'd do it differently.
+- If you notice unrelated dead code, mention it - don't delete it.
+
+When your changes create orphans:
+- Remove imports/variables/functions that YOUR changes made unused.
+- Don't remove pre-existing dead code unless asked.
+
+The test: Every changed line should trace directly to the user's request.
+
+## 4. Goal-Driven Execution
+
+**Define success criteria. Loop until verified.**
+
+Transform tasks into verifiable goals:
+- "Add validation" → "Write tests for invalid inputs, then make them pass"
+- "Fix the bug" → "Write a test that reproduces it, then make it pass"
+- "Refactor X" → "Ensure tests pass before and after"
+
+For multi-step tasks, state a brief plan:
+```
+1. [Step] → verify: [check]
+2. [Step] → verify: [check]
+3. [Step] → verify: [check]
+```
+
+Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
+
+---
+
+**These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.

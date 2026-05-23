@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.xz.wallflip.MainActivity
 import com.xz.wallflip.R
@@ -12,15 +13,22 @@ import com.xz.wallflip.R
 class KeepAliveService : Service() {
 
     companion object {
+        private const val TAG = "WallFlip_KeepAlive"
         private const val CHANNEL_ID = "keep_alive_channel"
         private const val NOTIFICATION_ID = 1001
 
-        fun start(context: Context) {
+        fun start(context: Context): Boolean {
             val intent = Intent(context, KeepAliveService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "start: foreground service not started", e)
+                false
             }
         }
 

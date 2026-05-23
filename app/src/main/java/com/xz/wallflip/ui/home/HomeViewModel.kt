@@ -4,10 +4,10 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xz.wallflip.data.model.WallpaperRule
-import com.xz.wallflip.data.preferences.AppPreferences
 import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.livewallpaper.LiveWallpaperHelper
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,11 +33,10 @@ class HomeViewModel(
     private val _showLiveWallpaperGuide = MutableStateFlow(false)
     val showLiveWallpaperGuide: StateFlow<Boolean> = _showLiveWallpaperGuide.asStateFlow()
 
-    private val appPreferences = AppPreferences(context)
+    private var liveWallpaperGuideDismissed = false
 
     init {
         loadRules()
-        checkLiveWallpaperStatus()
 
         viewModelScope.launch {
             _rules.collect { newRules ->
@@ -47,20 +46,29 @@ class HomeViewModel(
                 }
             }
         }
+
+        checkLiveWallpaperStatus()
     }
 
-    private fun checkLiveWallpaperStatus() {
-        _isLiveWallpaperActive.value = LiveWallpaperHelper.isWallFlipLiveWallpaperActive(context)
-        _showLiveWallpaperGuide.value = !_isLiveWallpaperActive.value && !appPreferences.liveWallpaperGuideDismissed
+    private fun checkLiveWallpaperStatus(): Boolean {
+        val isActive = LiveWallpaperHelper.isWallFlipLiveWallpaperActive(context)
+        _isLiveWallpaperActive.value = isActive
+        _showLiveWallpaperGuide.value = !isActive && !liveWallpaperGuideDismissed
+        return isActive
     }
 
     fun dismissLiveWallpaperGuide() {
-        appPreferences.liveWallpaperGuideDismissed = true
+        liveWallpaperGuideDismissed = true
         _showLiveWallpaperGuide.value = false
     }
 
     fun refreshLiveWallpaperStatus() {
-        checkLiveWallpaperStatus()
+        viewModelScope.launch {
+            repeat(4) { attempt ->
+                if (checkLiveWallpaperStatus()) return@launch
+                if (attempt < 3) delay(500)
+            }
+        }
     }
 
     private fun loadRules() {
@@ -94,6 +102,7 @@ class HomeViewModel(
     fun deleteRule(rule: WallpaperRule) {
         viewModelScope.launch {
             scheduler.cancelRule(rule)
+            com.xz.wallflip.domain.wallpaper.WallpaperRenderCache.evict(context, rule.id)
             repository.deleteRule(rule)
         }
     }
@@ -112,7 +121,12 @@ class HomeViewModel(
         _selectedIds.value = _selectedIds.value + ruleId
     }
 
-    fun selectRuleRange(startIndex: Int, endIndex: Int) {
+    fun applyRuleRangeSelection(
+        startIndex: Int,
+        endIndex: Int,
+        baseSelectedIds: Set<Long>,
+        selected: Boolean
+    ) {
         val rulesList = _rules.value
         if (rulesList.isEmpty()) return
 
@@ -124,7 +138,11 @@ class HomeViewModel(
             .map { it.id }
             .toSet()
 
-        _selectedIds.value = rangeIds
+        _selectedIds.value = if (selected) {
+            baseSelectedIds + rangeIds
+        } else {
+            baseSelectedIds - rangeIds
+        }
     }
 
     fun toggleSelection(ruleId: Long) {
@@ -153,7 +171,10 @@ class HomeViewModel(
 
             _rules.value
                 .filter { it.id in ids }
-                .forEach { scheduler.cancelRule(it) }
+                .forEach {
+                    scheduler.cancelRule(it)
+                    com.xz.wallflip.domain.wallpaper.WallpaperRenderCache.evict(context, it.id)
+                }
 
             repository.deleteRulesByIds(ids.toList())
 
@@ -171,3 +192,4 @@ class HomeViewModel(
         }
     }
 }
+

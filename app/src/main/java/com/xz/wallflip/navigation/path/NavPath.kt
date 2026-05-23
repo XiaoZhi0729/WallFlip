@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import com.xz.wallflip.navigation.transition.NavItemAppearance
 import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.navigation.transition.NavDirection
+import com.xz.wallflip.navigation.transition.NoOpNavTransition
 import com.xz.wallflip.navigation.transition.swipe.SwipeNavTransition
 import com.xz.wallflip.navigation.transition.zoom.ZoomNavTransition
 import com.xz.wallflip.navigation.transition.zoom.ZoomNavTransitionState
@@ -56,7 +57,7 @@ class NavPath<T : Any>(
     fun pop() {
         if (isNavigating || !canGoBack) return
         isNavigating = true
-        
+
         val last = states.last()
         animationScope.launch {
             try {
@@ -68,11 +69,57 @@ class NavPath<T : Any>(
         }
     }
 
+    fun replaceRoot(item: T, type: NavTransitionType, sharedKey: String? = null) {
+        if (isNavigating) return
+        isNavigating = true
+
+        val key = increment.intValue++
+        val transition = createTransition(type, sharedKey, true)
+        states.clear()
+        states.add(NavItemState(key, item, transition, sharedKey, type))
+
+        animationScope.launch {
+            try {
+                transition.appearance = NavItemAppearance.Entered
+            } finally {
+                isNavigating = false
+            }
+        }
+    }
+
+    fun pushAndClearHistory(item: T, type: NavTransitionType, sharedKey: String? = null) {
+        if (isNavigating) return
+        isNavigating = true
+
+        val key = increment.intValue++
+        val transition = createTransition(type, sharedKey, false)
+        val newState = NavItemState(key, item, transition, sharedKey, type)
+        states.add(newState)
+
+        animationScope.launch {
+            try {
+                transition.enter()
+            } finally {
+                val idx = states.indexOf(newState)
+                if (idx > 0) {
+                    states.subList(0, idx).clear()
+                }
+                isNavigating = false
+            }
+        }
+    }
+
     private fun createTransition(
         type: NavTransitionType, 
         sharedKey: String?, 
         isRoot: Boolean
     ) = when (type) {
+        NavTransitionType.None -> NoOpNavTransition(
+            onPop = {
+                pop()
+            },
+            animationScope = animationScope
+        )
         NavTransitionType.SwipeUp -> SwipeNavTransition(
             direction = NavDirection.Up, 
             onPop = {

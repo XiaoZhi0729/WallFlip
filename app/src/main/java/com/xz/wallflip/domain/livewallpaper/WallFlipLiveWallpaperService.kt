@@ -27,17 +27,48 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlin.coroutines.resume
 
 class WallFlipLiveWallpaperService : WallpaperService() {
     companion object {
         private const val TAG = "WallFlipLiveWallpaper"
+        private val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         Log.d(TAG, "Service onCreate")
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        Log.d(TAG, "onConfigurationChanged: New config received")
+
+        val isDarkMode = (newConfig.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+        CoroutineScope(Dispatchers.Main + SupervisorJob()).launch {
+            try {
+                val app = applicationContext as com.xz.wallflip.WallFlipApp
+                val repository = app.repository
+                val scheduler = app.scheduler
+
+                // 如果检测到屏幕旋转或系统配置变化，重新应用所有已启用的规则
+                // 这样可以确保根据新的屏幕尺寸选择正确的 portrait/landscape 变换，以及响应深色模式变化
+                withContext(Dispatchers.IO) {
+                    repository.getEnabledRules()
+                        .forEach { scheduler.scheduleRule(it, applyImmediately = true, isDarkOverride = isDarkMode) }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "onConfigurationChanged: Failed to update wallpaper", e)
+            }
+        }
     }
 
     override fun onCreateEngine(): Engine {
@@ -62,23 +93,41 @@ class WallFlipLiveWallpaperService : WallpaperService() {
         private var lastDrawnSource: WallpaperSource? = null
         private var lastDrawnBitmap: Bitmap? = null
         private var hasDrawnSuccessfully = false
+        private var renderJob: kotlinx.coroutines.Job? = null
+
+        private fun startRender(providedSource: WallpaperSource? = null) {
+            renderJob?.cancel()
+            renderJob = scope.launch { loadAndDrawWallpaper(providedSource) }
+        }
 
         private val updateReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 Log.d(TAG, "updateReceiver: Broadcast received, action=${intent.action}")
                 if (intent.action == LiveWallpaperUpdateReceiver.ACTION_WALLPAPER_UPDATED) {
                     val timestamp = intent.getLongExtra(LiveWallpaperUpdateReceiver.EXTRA_UPDATE_TIMESTAMP, 0)
-                    Log.d(TAG, "updateReceiver: Triggering wallpaper reload, timestamp=$timestamp")
-                    hasDrawnSuccessfully = false
-                    lastDrawnSource = null
-                    lastDrawnBitmap = null
-                    scope.launch { loadAndDrawWallpaper() }
+                    val sourceJson = intent.getStringExtra(LiveWallpaperUpdateReceiver.EXTRA_WALLPAPER_SOURCE_JSON)
+                    Log.d(TAG, "updateReceiver: Triggering wallpaper reload, timestamp=$timestamp, hasSourceJson=${sourceJson != null}")
+
+                    val providedSource = if (sourceJson != null) {
+                        try {
+                            json.decodeFromString<WallpaperSource>(sourceJson)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "updateReceiver: Failed to decode source JSON", e)
+                            null
+                        }
+                    } else {
+                        null
+                    }
+
+                    // Don't reset lastDrawnBitmap here to allow for cross-fade animation
+                    startRender(providedSource)
                 }
             }
         }
 
         private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
         private val imageLoader = ImageLoader(this@WallFlipLiveWallpaperService)
+        private val sharedPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
@@ -101,13 +150,13 @@ class WallFlipLiveWallpaperService : WallpaperService() {
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             Log.d(TAG, "onSurfaceCreated: Surface created")
-            scope.launch { loadAndDrawWallpaper() }
+            startRender()
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             Log.d(TAG, "onSurfaceChanged: format=$format, width=$width, height=$height")
-            scope.launch { loadAndDrawWallpaper() }
+            startRender()
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
@@ -115,11 +164,12 @@ class WallFlipLiveWallpaperService : WallpaperService() {
             if (visible) {
                 if (isPreview || !hasDrawnSuccessfully) {
                     Log.d(TAG, "onVisibilityChanged: First draw or preview mode, full load")
-                    scope.launch { loadAndDrawWallpaper() }
+                    startRender()
                     return
                 }
 
-                scope.launch {
+                renderJob?.cancel()
+                renderJob = scope.launch {
                     val currentSource = withContext(Dispatchers.IO) {
                         LiveWallpaperState.getCurrentWallpaper(this@WallFlipLiveWallpaperService)
                     }
@@ -153,26 +203,12 @@ class WallFlipLiveWallpaperService : WallpaperService() {
             super.onDestroy()
         }
 
-        private suspend fun loadAndDrawWallpaper() {
-            Log.d(TAG, "loadAndDrawWallpaper: Starting, isPreview=$isPreview")
-
-            // 预览模式下直接画 placeholder，不走数据加载
-            if (isPreview) {
-                withContext(Dispatchers.Main) {
-                    val holder = surfaceHolder
-                    val canvas = holder.lockCanvas() ?: return@withContext
-                    try {
-                        drawPlaceholder(canvas)
-                    } finally {
-                        holder.unlockCanvasAndPost(canvas)
-                    }
-                }
-                return
-            }
+        private suspend fun loadAndDrawWallpaper(providedSource: WallpaperSource? = null) {
+            Log.d(TAG, "loadAndDrawWallpaper: Starting, isPreview=$isPreview, hasProvidedSource=${providedSource != null}")
 
             // 在 IO 线程加载图片
             val bitmap = withContext(Dispatchers.IO) {
-                val source = LiveWallpaperState.getCurrentWallpaper(this@WallFlipLiveWallpaperService)
+                val source = providedSource ?: LiveWallpaperState.getCurrentWallpaper(this@WallFlipLiveWallpaperService)
 
                 if (source == null) {
                     Log.w(TAG, "loadAndDrawWallpaper: No wallpaper source, will draw placeholder")
@@ -198,82 +234,165 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                 cachedBitmap
             }
 
-            // 在主线程绘制，带重试机制
+            // 在主线程绘制
             withContext(Dispatchers.Main) {
-                var retryCount = 0
-                val maxRetries = 3
-
-                while (retryCount < maxRetries) {
-                    val holder = surfaceHolder
-                    var canvas: Canvas? = null
-
-                    try {
-                        canvas = holder.lockCanvas()
-                        if (canvas == null) {
-                            Log.w(TAG, "loadAndDrawWallpaper: Canvas is null, retry $retryCount/$maxRetries")
-                            retryCount++
-                            kotlinx.coroutines.delay(100)
-                            continue
-                        }
-
-                        if (bitmap != null) {
-                            drawBitmapToCanvas(canvas, bitmap)
-                            Log.d(TAG, "loadAndDrawWallpaper: Drew bitmap successfully")
-                        } else {
-                            drawPlaceholder(canvas)
-                            Log.d(TAG, "loadAndDrawWallpaper: Drew placeholder")
-                        }
-
-                        if (bitmap != null) {
-                            lastDrawnSource = withContext(Dispatchers.IO) {
-                                LiveWallpaperState.getCurrentWallpaper(this@WallFlipLiveWallpaperService)
-                            }
-                            lastDrawnBitmap = bitmap
-                            hasDrawnSuccessfully = true
-                            Log.d(TAG, "loadAndDrawWallpaper: Updated last drawn state")
-                        }
-
-                        return@withContext
-
-                    } catch (e: Exception) {
-                        Log.e(TAG, "loadAndDrawWallpaper: Failed to draw, retry $retryCount/$maxRetries", e)
-                        retryCount++
-                        kotlinx.coroutines.delay(100)
-                    } finally {
-                        canvas?.let {
-                            try {
-                                holder.unlockCanvasAndPost(it)
-                            } catch (e: Exception) {
-                                Log.e(TAG, "loadAndDrawWallpaper: Failed to unlock canvas", e)
-                            }
-                        }
-                    }
+                if (!isVisible && hasDrawnSuccessfully) {
+                    Log.d(TAG, "loadAndDrawWallpaper: Engine is hidden, skipping draw to preserve animation state for later.")
+                    return@withContext
                 }
 
-                Log.e(TAG, "loadAndDrawWallpaper: Failed after $maxRetries retries")
+                val oldBitmap = lastDrawnBitmap
+                val canAnimate = oldBitmap != null && !oldBitmap.isRecycled && 
+                               oldBitmap != bitmap && bitmap != null && isVisible
+
+                if (canAnimate) {
+                    try {
+                        Log.d(TAG, "loadAndDrawWallpaper: Starting transition animation from $oldBitmap to $bitmap")
+                        animateTransition(oldBitmap!!, bitmap!!)
+                        Log.d(TAG, "loadAndDrawWallpaper: Transition animation completed")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "loadAndDrawWallpaper: Animation failed, falling back to instant draw", e)
+                        drawSingleFrame(bitmap)
+                    }
+                } else {
+                    Log.d(TAG, "loadAndDrawWallpaper: Instant draw (no animation needed or not visible). isVisible=$isVisible, hasOld=${oldBitmap != null}")
+                    drawSingleFrame(bitmap)
+                }
+
+                if (bitmap != null) {
+                    lastDrawnSource = providedSource ?: withContext(Dispatchers.IO) {
+                        LiveWallpaperState.getCurrentWallpaper(this@WallFlipLiveWallpaperService)
+                    }
+                    lastDrawnBitmap = bitmap
+                    hasDrawnSuccessfully = true
+                    Log.d(TAG, "loadAndDrawWallpaper: Updated last drawn state")
+                }
             }
         }
 
-        private fun drawBitmapToCanvas(canvas: Canvas, bitmap: Bitmap) {
-            canvas.drawColor(Color.BLACK)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private suspend fun drawSingleFrame(bitmap: Bitmap?) {
+            var retryCount = 0
+            val maxRetries = 3
+
+            while (retryCount < maxRetries) {
+                val holder = surfaceHolder
+                var canvas: Canvas? = null
+
+                try {
+                    canvas = holder.lockCanvas()
+                    if (canvas == null) {
+                        retryCount++
+                        kotlinx.coroutines.delay(100)
+                        continue
+                    }
+
+                    if (bitmap != null) {
+                        drawBitmapToCanvas(canvas, bitmap)
+                    } else {
+                        drawPlaceholder(canvas)
+                    }
+                    return
+                } catch (e: Exception) {
+                    Log.e(TAG, "drawSingleFrame: Failed to draw, retry $retryCount/$maxRetries", e)
+                    retryCount++
+                    kotlinx.coroutines.delay(100)
+                } finally {
+                    canvas?.let {
+                        try {
+                            holder.unlockCanvasAndPost(it)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "drawSingleFrame: Failed to unlock canvas", e)
+                        }
+                    }
+                }
+            }
+        }
+
+        private suspend fun animateTransition(oldBitmap: Bitmap, newBitmap: Bitmap) = suspendCancellableCoroutine<Unit> { continuation ->
+            val holder = surfaceHolder
+            val canvasWidth = holder.surfaceFrame.width().toFloat()
+            val canvasHeight = holder.surfaceFrame.height().toFloat()
+
+            if (canvasWidth <= 0 || canvasHeight <= 0) {
+                if (continuation.isActive) continuation.resume(Unit)
+                return@suspendCancellableCoroutine
+            }
+
+            // 预先计算位置，避免在循环中计算
+            val oldRect = calculateFitRect(canvasWidth, canvasHeight, oldBitmap.width.toFloat(), oldBitmap.height.toFloat())
+            val newRect = calculateFitRect(canvasWidth, canvasHeight, newBitmap.width.toFloat(), newBitmap.height.toFloat())
+
+            val animator = android.animation.ValueAnimator.ofInt(0, 255)
+            animator.duration = 1000L // 延长到 1s，方便观察
+            animator.interpolator = android.view.animation.DecelerateInterpolator()
+
+            animator.addUpdateListener { anim ->
+                val alpha = anim.animatedValue as Int
+                if (alpha % 50 == 0) Log.v(TAG, "animateTransition: alpha=$alpha")
+                var canvas: Canvas? = null
+                try {
+                    // 对于 Live Wallpaper，lockCanvas 更加可靠
+                    canvas = holder.lockCanvas()
+
+                    if (canvas != null) {
+                        // 1. 清底
+                        canvas.drawColor(Color.BLACK)
+
+                        // 2. 画旧图 (不透明)
+                        sharedPaint.alpha = 255
+                        canvas.drawBitmap(oldBitmap, null, oldRect, sharedPaint)
+
+                        // 3. 画新图 (渐变)
+                        sharedPaint.alpha = alpha
+                        canvas.drawBitmap(newBitmap, null, newRect, sharedPaint)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "animateTransition: Failed to draw frame", e)
+                } finally {
+                    canvas?.let {
+                        try {
+                            holder.unlockCanvasAndPost(it)
+                        } catch (e: Exception) {
+                            // ignore
+                        }
+                    }
+                }
+            }
+
+            animator.addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (continuation.isActive) continuation.resume(Unit)
+                }
+            })
+
+            continuation.invokeOnCancellation {
+                animator.cancel()
+            }
+
+            animator.start()
+        }
+
+        private fun calculateFitRect(canvasWidth: Float, canvasHeight: Float, bitmapWidth: Float, bitmapHeight: Float): RectF {
+            val scale = maxOf(canvasWidth / bitmapWidth, canvasHeight / bitmapHeight)
+            val scaledWidth = bitmapWidth * scale
+            val scaledHeight = bitmapHeight * scale
+            val left = (canvasWidth - scaledWidth) / 2
+            val top = (canvasHeight - scaledHeight) / 2
+            return RectF(left, top, left + scaledWidth, top + scaledHeight)
+        }
+
+        private fun drawBitmapToCanvas(canvas: Canvas, bitmap: Bitmap, clearBackground: Boolean = true, alpha: Int = 255) {
+            if (clearBackground) {
+                canvas.drawColor(Color.BLACK)
+            }
+            sharedPaint.alpha = alpha
 
             val canvasWidth = canvas.width.toFloat()
             val canvasHeight = canvas.height.toFloat()
-            val scale = maxOf(
-                canvasWidth / bitmap.width,
-                canvasHeight / bitmap.height
-            )
+            val rect = calculateFitRect(canvasWidth, canvasHeight, bitmap.width.toFloat(), bitmap.height.toFloat())
 
-            val scaledWidth = bitmap.width * scale
-            val scaledHeight = bitmap.height * scale
-            val left = (canvasWidth - scaledWidth) / 2
-            val top = (canvasHeight - scaledHeight) / 2
-
-            val destRect = RectF(left, top, left + scaledWidth, top + scaledHeight)
-            canvas.drawBitmap(bitmap, null, destRect, paint)
+            canvas.drawBitmap(bitmap, null, rect, sharedPaint)
         }
-
         private suspend fun drawCachedBitmap() {
             withContext(Dispatchers.Main) {
                 val bitmap = lastDrawnBitmap ?: return@withContext
@@ -282,29 +401,8 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                     loadAndDrawWallpaper()
                     return@withContext
                 }
-
-                val holder = surfaceHolder
-                var canvas: Canvas? = null
-                try {
-                    canvas = holder.lockCanvas()
-                    if (canvas == null) {
-                        Log.w(TAG, "drawCachedBitmap: Canvas is null")
-                        return@withContext
-                    }
-
-                    drawBitmapToCanvas(canvas, bitmap)
-                    Log.d(TAG, "drawCachedBitmap: Fast redraw completed")
-                } catch (e: Exception) {
-                    Log.e(TAG, "drawCachedBitmap: Failed to draw", e)
-                } finally {
-                    canvas?.let {
-                        try {
-                            holder.unlockCanvasAndPost(it)
-                        } catch (e: Exception) {
-                            Log.e(TAG, "drawCachedBitmap: Failed to unlock canvas", e)
-                        }
-                    }
-                }
+                drawSingleFrame(bitmap)
+                Log.d(TAG, "drawCachedBitmap: Fast redraw completed")
             }
         }
 
@@ -369,22 +467,49 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                     rawBitmap
                 }
 
+                // 优先用 surface 实际尺寸判断方向，比 desiredMinimumWidth/Height 更可靠（平板横屏时后者可能仍返回竖屏值）
+                val surfaceFrame = surfaceHolder.surfaceFrame
+                val surfaceWidth = surfaceFrame.width().takeIf { it > 0 }
+                val surfaceHeight = surfaceFrame.height().takeIf { it > 0 }
                 val wallpaperManager = WallpaperManager.getInstance(this@WallFlipLiveWallpaperService)
-                val targetWidth = wallpaperManager.desiredMinimumWidth.takeIf { it > 0 } ?: 1080
-                val targetHeight = wallpaperManager.desiredMinimumHeight.takeIf { it > 0 } ?: 1920
+                val targetWidth = surfaceWidth ?: wallpaperManager.desiredMinimumWidth.takeIf { it > 0 } ?: 1080
+                val targetHeight = surfaceHeight ?: wallpaperManager.desiredMinimumHeight.takeIf { it > 0 } ?: 1920
 
-                Log.d(TAG, "loadLocalImage: Target size ${targetWidth}x${targetHeight}")
+                Log.d(TAG, "loadLocalImage: Target size ${targetWidth}x${targetHeight} (surface=${surfaceWidth}x${surfaceHeight})")
 
-                val isPortrait = targetHeight >= targetWidth  // 改为 >= 以支持正方形屏幕
+                val isPortrait = targetHeight >= targetWidth
                 val transform = if (isPortrait) source.portraitTransform else source.landscapeTransform
+                
+                // 🌟 核心优化：优先检查是否有对应的磁盘渲染缓存
+                val cachePath = if (isPortrait) source.renderedCachePath else source.renderedLandscapeCachePath
+                if (!cachePath.isNullOrBlank()) {
+                    val cacheFile = java.io.File(cachePath)
+                    if (cacheFile.exists()) {
+                        Log.i(TAG, "loadLocalImage: Cache hit! Loading rendered bitmap from $cachePath")
+                        try {
+                            android.graphics.BitmapFactory.decodeFile(cachePath)?.let { cachedBitmap ->
+                                // 已经渲染好的图不需要再次 renderBitmap，源图可以回收
+                                if (softwareBitmap !== rawBitmap) {
+                                    softwareBitmap.recycle()
+                                }
+                                rawBitmap.recycle()
+                                return cachedBitmap
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "loadLocalImage: Failed to load cache file, falling back to renderer", e)
+                        }
+                    }
+                }
 
-                Log.d(TAG, "loadLocalImage: Applying transform - isPortrait=$isPortrait, scale=${transform.scale}, offsetX=${transform.offsetX}, offsetY=${transform.offsetY}, rotation=${transform.rotationDegrees}, blur=${transform.blurRadius}, brightness=${transform.brightness}")
+                Log.d(TAG, "loadLocalImage: Cache miss, starting renderer. Transform: blur=${transform.blurRadius}, brightness=${transform.brightness}")
 
+                val density = resources.displayMetrics.density
                 val renderedBitmap = WallpaperRenderer.renderBitmap(
                     source = softwareBitmap,
                     targetWidth = targetWidth,
                     targetHeight = targetHeight,
-                    transform = transform
+                    transform = transform,
+                    density = density
                 )
 
                 // Only recycle if renderBitmap created a new bitmap

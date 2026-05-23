@@ -5,10 +5,7 @@ import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.xz.wallflip.WallFlipApp
-import com.xz.wallflip.data.preferences.AppPreferences
-import com.xz.wallflip.data.preferences.WallpaperMode
 import com.xz.wallflip.domain.livewallpaper.LiveWallpaperState
-import com.xz.wallflip.domain.wallpaper.WallpaperSetter
 
 class WallpaperWorker(
     context: Context,
@@ -26,13 +23,11 @@ class WallpaperWorker(
             return Result.failure()
         }
 
-        val isDay = inputData.getBoolean("is_day", true)
-        Log.d(TAG, "doWork: Started for ruleId=$ruleId, isDay=$isDay")
+        Log.d(TAG, "doWork: Started for ruleId=$ruleId")
 
         val app = applicationContext as WallFlipApp
         val repository = app.repository
         val scheduler = app.scheduler
-        val appPreferences = AppPreferences(applicationContext)
 
         val rule = repository.getRuleById(ruleId)
         if (rule == null) {
@@ -44,35 +39,13 @@ class WallpaperWorker(
             return Result.success()
         }
 
-        val wallpaper = if (isDay) {
-            rule.dayWallpaper
-        } else {
-            rule.nightWallpaper ?: rule.dayWallpaper
-        }
+        val wallpaper = rule.dayWallpaper
         Log.d(TAG, "doWork: Selected wallpaper=$wallpaper")
+        LiveWallpaperState.saveCurrentWallpaper(applicationContext, wallpaper)
+        Log.d(TAG, "doWork: Saved wallpaper to state")
 
-        val result = if (appPreferences.wallpaperMode == WallpaperMode.LIVE_WALLPAPER) {
-            Log.d(TAG, "doWork: Using LIVE_WALLPAPER mode")
-            LiveWallpaperState.saveCurrentWallpaper(applicationContext, wallpaper)
-            Log.d(TAG, "doWork: Saved wallpaper to state")
-            LiveWallpaperState.notifyUpdate(applicationContext)
-            Log.d(TAG, "doWork: Notified update")
-            Result.success()
-        } else {
-            Log.d(TAG, "doWork: Using DIRECT_SET mode")
-            val wallpaperSetter = WallpaperSetter(applicationContext)
-            wallpaperSetter.setWallpaper(wallpaper)
-        }
-
-        Log.d(TAG, "doWork: Wallpaper application result=$result")
-
-        return if (result is Result.Success) {
-            val scheduled = scheduler.scheduleRule(rule, applyImmediately = false)
-            Log.d(TAG, "doWork: Rescheduled rule, success=$scheduled")
-            if (scheduled) Result.success() else Result.retry()
-        } else {
-            Log.w(TAG, "doWork: Wallpaper application failed, will retry")
-            Result.retry()
-        }
+        val scheduled = scheduler.scheduleRule(rule, applyImmediately = false)
+        Log.d(TAG, "doWork: Rescheduled rule, success=$scheduled")
+        return if (scheduled) Result.success() else Result.retry()
     }
 }

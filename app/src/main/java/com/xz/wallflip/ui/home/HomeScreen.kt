@@ -3,6 +3,7 @@ package com.xz.wallflip.ui.home
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.snap
@@ -38,10 +39,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,14 +58,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Velocity
@@ -103,11 +111,14 @@ import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.icon.extended.Photos
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import com.xz.wallflip.domain.livewallpaper.LiveWallpaperHelper
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixShape
 
 // 拖拽状态机
+private const val LIVE_WALLPAPER_GUIDE_KEY = "live_wallpaper_guide"
+
 private sealed interface DragState {
     data object Idle : DragState
 
@@ -147,7 +158,8 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     repository: com.xz.wallflip.data.repository.RuleRepository,
     scheduler: com.xz.wallflip.domain.scheduler.WallpaperScheduler,
-    floatingActionButton: @Composable () -> Unit = {}
+    floatingActionButton: @Composable () -> Unit = {},
+    playWelcomeEntryAnimation: Boolean = false,
 ) {
     val rules by viewModel.rules.collectAsState()
     val selectedIds by viewModel.selectedIds.collectAsState()
@@ -156,11 +168,40 @@ fun HomeScreen(
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberTopBarBlurBackdrop()
     val configuration = LocalConfiguration.current
-    val gridColumns = if (configuration.screenWidthDp >= 600) 3 else 2
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val gridColumns = when {
+        configuration.screenWidthDp >= 600 -> if (isLandscape) 4 else 3
+        else -> 2
+    }
     val gridHorizontalSpacingPx = with(density) { 8.dp.toPx() }
     val gridState = rememberLazyGridState()
     val topBarColor = Color.Transparent
     val scope = rememberCoroutineScope()
+
+    val welcomeEntryProgress = remember {
+        Animatable(if (playWelcomeEntryAnimation) 0f else 1f)
+    }
+    LaunchedEffect(playWelcomeEntryAnimation) {
+        if (playWelcomeEntryAnimation) {
+            welcomeEntryProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
+            )
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshLiveWallpaperStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     val topBarAnimationDuration = 300
     val cardPlacementSpec = spring<IntOffset>(
@@ -194,11 +235,21 @@ fun HomeScreen(
     val settleOffsetY = remember { Animatable(0f) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
 
+    var updateInfo by remember { mutableStateOf<com.xz.wallflip.update.UpdateInfo?>(null) }
+    LaunchedEffect(Unit) {
+        val result = com.xz.wallflip.update.UpdateChecker.check(com.xz.wallflip.BuildConfig.VERSION_CODE)
+        if (result is com.xz.wallflip.update.CheckResult.HasUpdate) updateInfo = result.info
+    }
+
     // 选择模式状态
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var deleteDialogMounted by remember { mutableStateOf(false) }
+    var deleteDialogCount by remember { mutableIntStateOf(0) }
     var selectionDragTouchPosition by remember { mutableStateOf<Offset?>(null) }
     var selectionAnchorIndex by remember { mutableStateOf<Int?>(null) }
     var selectionCurrentIndex by remember { mutableStateOf<Int?>(null) }
+    var selectionBaseSelectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectionDragShouldSelect by remember { mutableStateOf(true) }
 
     val renderedRules by remember {
         derivedStateOf {
@@ -218,6 +269,7 @@ fun HomeScreen(
         }
     }
     val currentRenderedRules by rememberUpdatedState(renderedRules)
+    val currentSelectedIds by rememberUpdatedState(selectedIds)
 
     // 新的拖拽逻辑（重构后）
     fun startDrag(touchOffset: Offset) {
@@ -308,15 +360,15 @@ fun HomeScreen(
         val currentAbsX = dragging.itemBounds.left + dragging.dragOffset.x
         val currentAbsY = dragging.itemBounds.top + dragging.dragOffset.y
 
-        if (commitReorder && dragging.startIndex != dragging.currentTargetIndex) {
-            // ✅ 因为列表已实时重排，目标卡片所在的网格已经是最终物理坑位，直接拿它作终点
-            val targetBounds = ruleBoundsById[dragging.ruleId] ?: dragging.itemBounds
-            
-            val startOffsetFromTarget = IntOffset(
-                x = (currentAbsX - targetBounds.left).roundToInt(),
-                y = (currentAbsY - targetBounds.top).roundToInt()
-            )
+        // ✅ 因为列表已实时重排，目标卡片所在的网格已经是最终物理坑位，直接拿它作终点
+        val targetBounds = ruleBoundsById[dragging.ruleId] ?: dragging.itemBounds
 
+        val startOffsetFromTarget = IntOffset(
+            x = (currentAbsX - targetBounds.left).roundToInt(),
+            y = (currentAbsY - targetBounds.top).roundToInt()
+        )
+
+        if (commitReorder && (dragging.startIndex != dragging.currentTargetIndex || startOffsetFromTarget.x != 0 || startOffsetFromTarget.y != 0)) {
             dragState = DragState.Settling(
                 ruleId = dragging.ruleId,
                 startIndex = dragging.startIndex,
@@ -340,8 +392,10 @@ fun HomeScreen(
 
                 if (dragState is DragState.Settling) {
                     // ✅ 动画飞完直接落库，无需再改 visualOrderOverride
-                    val finalRules = rules.moveItem(dragging.startIndex, dragging.currentTargetIndex)
-                    viewModel.reorderRules(finalRules)
+                    if (dragging.startIndex != dragging.currentTargetIndex) {
+                        val finalRules = rules.moveItem(dragging.startIndex, dragging.currentTargetIndex)
+                        viewModel.reorderRules(finalRules)
+                    }
                     dragState = DragState.Idle
                 }
             }
@@ -352,14 +406,22 @@ fun HomeScreen(
         }
     }
 
-    fun selectTouchedRule(touchOffset: Offset) {
-        val itemInfo = findTouchedGridItem(
-            layoutInfo = gridState.layoutInfo,
-            itemBoundsById = ruleBoundsById,
-            touchOffset = touchOffset
-        ) ?: return
-        val ruleId = itemInfo.key as? Long ?: return
-        viewModel.selectRule(ruleId)
+    fun applySelectionRange(currentIndex: Int) {
+        val anchor = selectionAnchorIndex ?: return
+        viewModel.applyRuleRangeSelection(
+            startIndex = anchor,
+            endIndex = currentIndex,
+            baseSelectedIds = selectionBaseSelectedIds,
+            selected = selectionDragShouldSelect
+        )
+    }
+
+    fun clearSelectionDragState() {
+        selectionDragTouchPosition = null
+        selectionAnchorIndex = null
+        selectionCurrentIndex = null
+        selectionBaseSelectedIds = emptySet()
+        selectionDragShouldSelect = true
     }
 
     LaunchedEffect(rules) {
@@ -392,26 +454,45 @@ fun HomeScreen(
                     frameDeltaSeconds = frameDeltaSeconds
                 )
                 if (scrollDelta != 0f) {
-                    gridState.dispatchRawDelta(scrollDelta)
+                    val nestedAvailable = Offset(x = 0f, y = -scrollDelta)
+                    val preConsumed = scrollBehavior.nestedScrollConnection.onPreScroll(
+                        available = nestedAvailable,
+                        source = NestedScrollSource.UserInput
+                    )
+                    val gridAvailable = nestedAvailable - preConsumed
+                    val gridDelta = -gridAvailable.y
+                    val gridConsumed = if (gridDelta != 0f) {
+                        gridState.dispatchRawDelta(gridDelta)
+                    } else {
+                        0f
+                    }
+                    val nestedConsumed = Offset(x = 0f, y = -gridConsumed)
+                    val nestedRemaining = gridAvailable - nestedConsumed
+                    scrollBehavior.nestedScrollConnection.onPostScroll(
+                        consumed = nestedConsumed,
+                        available = nestedRemaining,
+                        source = NestedScrollSource.UserInput
+                    )
 
-                    val anchor = selectionAnchorIndex
-                    if (anchor != null) {
-                        val itemInfo = findTouchedGridItem(
-                            layoutInfo = gridState.layoutInfo,
-                            itemBoundsById = ruleBoundsById,
-                            touchOffset = touchPosition
-                        )
-                        val ruleId = itemInfo?.key as? Long
-                        val currentIdx = ruleId?.let { ruleIndexById[it] }
+                    val itemInfo = findTouchedGridItem(
+                        layoutInfo = gridState.layoutInfo,
+                        itemBoundsById = ruleBoundsById,
+                        touchOffset = touchPosition
+                    )
+                    val ruleId = itemInfo?.key as? Long
+                    val currentIdx = ruleId?.let { ruleIndexById[it] }
 
-                        if (currentIdx != null && currentIdx != selectionCurrentIndex) {
-                            selectionCurrentIndex = currentIdx
-                            viewModel.selectRuleRange(anchor, currentIdx)
-                        }
+                    if (currentIdx != null && currentIdx != selectionCurrentIndex) {
+                        selectionCurrentIndex = currentIdx
+                        applySelectionRange(currentIdx)
                     }
                 }
             }
         }
+        scrollBehavior.nestedScrollConnection.onPostFling(
+            consumed = Velocity.Zero,
+            available = Velocity.Zero
+        )
     }
 
     LaunchedEffect(dragState is DragState.Dragging) {
@@ -488,9 +569,19 @@ fun HomeScreen(
         else -> ToggleableState.Indeterminate
     }
 
+    val showLiveWallpaperGuide by viewModel.showLiveWallpaperGuide.collectAsState()
+    val context = LocalContext.current
+
     Scaffold(
         topBar = {
-            BlurredTopBar(backdrop = backdrop) {
+            val chromeProgress = ((welcomeEntryProgress.value - 0.30f) / 0.70f).coerceIn(0f, 1f)
+            BlurredTopBar(
+                backdrop = backdrop,
+                modifier = Modifier.graphicsLayer {
+                    alpha = chromeProgress
+                    translationY = -12.dp.toPx() * (1f - chromeProgress)
+                },
+            ) {
                 AnimatedContent(
                     targetState = Pair(isInSelectionMode, selectedIds.size),
                     transitionSpec = {
@@ -500,8 +591,16 @@ fun HomeScreen(
                     label = "topbar-content"
                 ) { (inSelectionMode, count) ->
                     TopAppBar(
-                        title = if (inSelectionMode) "已选择 $count 项" else "壁纸切换",
-                        largeTitle = if (inSelectionMode) "已选择 $count 项" else "壁纸切换",
+                        title = if (inSelectionMode) {
+                            if (count == 0) "请选择规则" else "已选择 $count 项"
+                        } else {
+                            "WallFlip"
+                        },
+                        largeTitle = if (inSelectionMode) {
+                            if (count == 0) "请选择规则" else "已选择 $count 项"
+                        } else {
+                            "WallFlip"
+                        },
                         scrollBehavior = scrollBehavior,
                         color = topBarColor,
                         navigationIcon = {
@@ -516,8 +615,23 @@ fun HomeScreen(
                                 IconButton(onClick = { viewModel.toggleSelectAll() }) {
                                     Icon(MiuixIcons.SelectAll, contentDescription = "全选")
                                 }
-                                IconButton(onClick = { showDeleteDialog = true }) {
-                                    Icon(MiuixIcons.Delete, contentDescription = "删除")
+                                IconButton(
+                                    onClick = {
+                                        deleteDialogCount = selectedIds.size
+                                        deleteDialogMounted = true
+                                        showDeleteDialog = true
+                                    },
+                                    enabled = selectedIds.isNotEmpty()
+                                ) {
+                                    Icon(
+                                        imageVector = MiuixIcons.Delete,
+                                        contentDescription = "删除",
+                                        tint = if (selectedIds.isNotEmpty()) {
+                                            MiuixTheme.colorScheme.onBackground
+                                        } else {
+                                            MiuixTheme.colorScheme.disabledOnSurface
+                                        }
+                                    )
                                 }
                             } else {
                                 IconButton(onClick = { viewModel.enterSelectionMode() }) {
@@ -554,16 +668,74 @@ fun HomeScreen(
                         PaddingValues(
                             start = contentPadding.calculateStartPadding(layoutDirection),
                             end = contentPadding.calculateEndPadding(layoutDirection),
-                            bottom = contentPadding.calculateBottomPadding(),
+                            bottom = 0.dp, // 取消底部的硬性 Padding，允许内容沉底
                         )
                     )
             ) {
+                val openLiveWallpaperChooser = {
+                    LiveWallpaperHelper.openLiveWallpaperChooser(context)
+                }
+
                 if (renderedRules.isEmpty()) {
-                    EmptyState(
+                    val contentProgress = ((welcomeEntryProgress.value - 0.12f) / 0.88f).coerceIn(0f, 1f)
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(top = paddingValues.calculateTopPadding())
-                    )
+                            .graphicsLayer {
+                                alpha = contentProgress
+                                val s = 0.92f + 0.08f * contentProgress
+                                scaleX = s; scaleY = s
+                                translationY = 20.dp.toPx() * (1f - contentProgress)
+                            }
+                            .padding(
+                                start = 12.dp,
+                                top = paddingValues.calculateTopPadding() + 16.dp,
+                                end = 12.dp,
+                                bottom = 88.dp + paddingValues.calculateBottomPadding()
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val darkenAlpha by animateFloatAsState(
+                            targetValue = if (showLiveWallpaperGuide) 0f else 0.7f,
+                            animationSpec = spring(stiffness = Spring.StiffnessLow),
+                            label = "darken"
+                        )
+                        AnimatedVisibility(
+                            visible = showLiveWallpaperGuide,
+                            enter = fadeIn(spring(stiffness = Spring.StiffnessLow)) +
+                                    scaleIn(initialScale = 0.8f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow)) +
+                                    androidx.compose.animation.expandVertically(spring(stiffness = Spring.StiffnessLow)),
+                            exit = fadeOut(spring(stiffness = Spring.StiffnessLow)) +
+                                   scaleOut(targetScale = 0.5f, animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessLow)) +
+                                   androidx.compose.animation.shrinkVertically(animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessLow), shrinkTowards = Alignment.Top)
+                        ) {
+                            NavSharedElement(
+                                key = LIVE_WALLPAPER_GUIDE_KEY,
+                                cornerRadius = 16.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        if (darkenAlpha > 0f) {
+                                            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(
+                                                Color.Black.copy(alpha = darkenAlpha),
+                                                androidx.compose.ui.graphics.BlendMode.Darken
+                                            )
+                                        }
+                                    },
+                            ) {
+                                LiveWallpaperGuideCard(
+                                    onDismiss = viewModel::dismissLiveWallpaperGuide,
+                                    onOpenChooser = openLiveWallpaperChooser,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        EmptyState(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        )
+                    }
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(gridColumns),
@@ -591,23 +763,21 @@ fun HomeScreen(
                                                 val ruleId = itemInfo.key as? Long
                                                 val anchorIdx = ruleId?.let { ruleIndexById[it] }
 
+                                                selectionBaseSelectedIds = currentSelectedIds
+                                                selectionDragShouldSelect = ruleId !in currentSelectedIds
                                                 selectionAnchorIndex = anchorIdx
                                                 selectionCurrentIndex = anchorIdx
 
                                                 if (anchorIdx != null) {
-                                                    viewModel.selectRuleRange(anchorIdx, anchorIdx)
+                                                    applySelectionRange(anchorIdx)
                                                 }
                                             }
                                         },
                                         onDragEnd = {
-                                            selectionDragTouchPosition = null
-                                            selectionAnchorIndex = null
-                                            selectionCurrentIndex = null
+                                            clearSelectionDragState()
                                         },
                                         onDragCancel = {
-                                            selectionDragTouchPosition = null
-                                            selectionAnchorIndex = null
-                                            selectionCurrentIndex = null
+                                            clearSelectionDragState()
                                         },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
@@ -626,7 +796,7 @@ fun HomeScreen(
 
                                                 if (currentIdx != null && currentIdx != selectionCurrentIndex) {
                                                     selectionCurrentIndex = currentIdx
-                                                    viewModel.selectRuleRange(anchor, currentIdx)
+                                                    applySelectionRange(currentIdx)
                                                 }
                                             }
                                         }
@@ -659,11 +829,54 @@ fun HomeScreen(
                             start = 12.dp,
                             top = paddingValues.calculateTopPadding() + 16.dp,
                             end = 12.dp,
-                            bottom = 88.dp,
+                            bottom = 88.dp + paddingValues.calculateBottomPadding(),
                         ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                        ) {
+                            item(
+                                key = "guide_card",
+                                span = { androidx.compose.foundation.lazy.grid.GridItemSpan(gridColumns) }
+                            ) {
+                                val darkenAlpha by animateFloatAsState(
+                                    targetValue = if (showLiveWallpaperGuide) 0f else 0.7f,
+                                    animationSpec = spring(stiffness = Spring.StiffnessLow),
+                                    label = "darken"
+                                )
+                                AnimatedVisibility(
+                                    visible = showLiveWallpaperGuide,
+                                    enter = fadeIn(spring(stiffness = Spring.StiffnessLow)) + 
+                                            scaleIn(initialScale = 0.8f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow)) + 
+                                            androidx.compose.animation.expandVertically(spring(stiffness = Spring.StiffnessLow)),
+                                    exit = fadeOut(spring(stiffness = Spring.StiffnessLow)) + 
+                                           scaleOut(targetScale = 0.5f, animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessLow)) + 
+                                           androidx.compose.animation.shrinkVertically(animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessLow), shrinkTowards = Alignment.Top)
+                                ) {
+                                    NavSharedElement(
+                                        key = LIVE_WALLPAPER_GUIDE_KEY,
+                                        cornerRadius = 16.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .graphicsLayer {
+                                                if (darkenAlpha > 0f) {
+                                                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(
+                                                        Color.Black.copy(alpha = darkenAlpha),
+                                                        androidx.compose.ui.graphics.BlendMode.Darken
+                                                    )
+                                                }
+                                            },
+                                    ) {
+                                        LiveWallpaperGuideCard(
+                                            onDismiss = viewModel::dismissLiveWallpaperGuide,
+                                            onOpenChooser = openLiveWallpaperChooser,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                         itemsIndexed(renderedRules, key = { _, rule -> rule.id }) { index, rule ->
                             val isDragging = (dragState as? DragState.Dragging)?.ruleId == rule.id
                             val isSettling = (dragState as? DragState.Settling)?.ruleId == rule.id
@@ -759,12 +972,22 @@ fun HomeScreen(
                                         val currentState = dragState
                                         if ((currentState is DragState.Dragging && currentState.ruleId == rule.id) ||
                                             (currentState is DragState.Settling && currentState.ruleId == rule.id)) {
-                                            // ✅ 核心：正在拖或飞的那个本体隐藏，视觉由 Overlay 接管
                                             alpha = 0f
                                         } else {
-                                            alpha = 1f
-                                            // ✅ 核心 3：删掉所有的 translationX/Y！
-                                            // 再也不需要手动偏移，animateItem 会处理一切
+                                            val delay = (index * 0.035f).coerceAtMost(0.18f)
+                                            val local = ((welcomeEntryProgress.value - delay) / (1f - delay)).coerceIn(0f, 1f)
+                                            alpha = local
+                                            val s = 0.86f + 0.14f * local
+                                            scaleX = s; scaleY = s
+                                            val bounds = ruleBoundsById[rule.id]
+                                            if (bounds != null) {
+                                                val gridCenterX = gridRootOffset.x + (size.width / 2f)
+                                                val gridCenterY = gridRootOffset.y + (size.height / 2f)
+                                                val cardCenterX = bounds.left + bounds.width / 2f
+                                                val cardCenterY = bounds.top + bounds.height / 2f
+                                                translationX = (gridCenterX - cardCenterX) * (1f - local) * 0.18f
+                                                translationY = (gridCenterY - cardCenterY) * (1f - local) * 0.18f
+                                            }
                                         }
                                     }
                                     .zIndex(when {
@@ -894,50 +1117,85 @@ fun HomeScreen(
                         }
                     }
 
-                    if (showDeleteDialog) {
-                        OverlayDialog(
-                            show = showDeleteDialog,
-                            title = "删除规则",
-                            summary = "确定要删除 ${deleteCount} 条规则吗？此操作不可撤销。",
-                            onDismissRequest = {
-                                showDeleteDialog = false
-                            },
-                            content = {
-                                Row(
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    TextButton(
-                                        text = "取消",
-                                        onClick = {
-                                            showDeleteDialog = false
-                                        },
-                                        modifier = Modifier.weight(1f)
+                }
+
+                updateInfo?.let { info ->
+                    com.xz.wallflip.update.UpdateDialog(info = info, onDismiss = { updateInfo = null })
+                }
+
+                if (deleteDialogMounted) {
+                    val dialogIsDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+                    val dialogBackgroundColor = if (dialogIsDark) Color(0xFF242424) else Color(0xFFFFFFFF)
+                    val dialogButtonColor = if (dialogIsDark) Color(0xFF434343) else Color(0xFFF0F0F0)
+                    val dialogTextColor = if (dialogIsDark) Color.White else Color.Black
+
+                    OverlayDialog(
+                        show = showDeleteDialog,
+                        title = "删除 ${deleteDialogCount} 项规则？",
+                        titleColor = dialogTextColor,
+                        summary = "所选规则将从此设备上删除，包括规则的触发设定与壁纸效果。删除后不可恢复",
+                        summaryColor = dialogTextColor,
+                        backgroundColor = dialogBackgroundColor,
+                        exitDurationMillis = 360,
+                        onDismissRequest = {
+                            showDeleteDialog = false
+                        },
+                        onDismissFinished = {
+                            deleteDialogMounted = false
+                        },
+                        content = {
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                TextButton(
+                                    text = "取消",
+                                    onClick = {
+                                        showDeleteDialog = false
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.textButtonColors(
+                                        color = dialogButtonColor,
+                                        textColor = dialogTextColor
                                     )
-                                    Spacer(Modifier.width(20.dp))
-                                    TextButton(
-                                        text = "删除",
-                                        onClick = {
-                                            showDeleteDialog = false
-                                            viewModel.deleteSelected()
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.textButtonColorsPrimary()
+                                )
+                                Spacer(Modifier.width(20.dp))
+                                TextButton(
+                                    text = "删除",
+                                    onClick = {
+                                        showDeleteDialog = false
+                                        viewModel.deleteSelected()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.textButtonColors(
+                                        color = dialogButtonColor,
+                                        textColor = MiuixTheme.colorScheme.error
                                     )
-                                }
+                                )
                             }
-                        )
-                    }
+                        }
+                    )
                 }
 
                 if (!isInSelectionMode) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .padding(bottom = paddingValues.calculateBottomPadding())
                             .zIndex(3f),
                         contentAlignment = Alignment.BottomEnd
                     ) {
-                        floatingActionButton()
+                        val fabProgress = ((welcomeEntryProgress.value - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                        Box(
+                            modifier = Modifier.graphicsLayer {
+                                alpha = fabProgress
+                                val s = 0.88f + 0.12f * fabProgress
+                                scaleX = s; scaleY = s
+                                translationY = 16.dp.toPx() * (1f - fabProgress)
+                            }
+                        ) {
+                            floatingActionButton()
+                        }
                     }
                 }
             }
@@ -1222,6 +1480,46 @@ private fun distance(x: Float, y: Float): Float {
 }
 
 @Composable
+private fun LiveWallpaperGuideCard(
+    onDismiss: () -> Unit,
+    onOpenChooser: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        insideMargin = PaddingValues(16.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = "激活动态壁纸",
+                style = MiuixTheme.textStyles.title4,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "需要将 WallFlip 设置为系统动态壁纸才能实现自动切换功能。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(
+                    text = "暂不设置",
+                    onClick = onDismiss
+                )
+                Spacer(Modifier.width(8.dp))
+                TextButton(
+                    text = "立即前往",
+                    onClick = onOpenChooser,
+                    colors = ButtonDefaults.textButtonColorsPrimary()
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyState(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier.fillMaxSize(),
@@ -1369,7 +1667,7 @@ private fun TiledWallpaperThumbnail(
             source = source,
             size = null,
             showBorder = false,
-            showBackground = true
+            showBackground = true,
         )
     }
 }
@@ -1406,23 +1704,6 @@ fun StatusPill(enabled: Boolean) {
 private fun getTriggerDescription(trigger: TriggerCondition): String {
     return when (trigger) {
         is TriggerCondition.FixedTime -> "${trigger.time} 定时"
-        is TriggerCondition.DayNightMode -> {
-            val sunriseOffset = formatOffset(trigger.sunriseOffsetMinutes)
-            val sunsetOffset = formatOffset(trigger.sunsetOffsetMinutes)
-            if (sunriseOffset.isEmpty() && sunsetOffset.isEmpty()) {
-                "日出/日落自动"
-            } else {
-                "日出$sunriseOffset · 日落$sunsetOffset"
-            }
-        }
         TriggerCondition.SystemThemeMode -> "跟随系统"
-    }
-}
-
-private fun formatOffset(minutes: Int): String {
-    return when {
-        minutes > 0 -> "+${minutes}分"
-        minutes < 0 -> "${minutes}分"
-        else -> ""
     }
 }

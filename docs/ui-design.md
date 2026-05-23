@@ -46,7 +46,7 @@ MiuixTheme(
 | `surfaceContainer` | 卡片/容器背景 |
 | `onSurfaceContainer` | 卡片内文字 |
 | `surfaceContainerHigh` | 弹窗/浮层背景 |
-| `secondaryContainer` | 次要容器（日出日落标签） |
+| `secondaryContainer` | 次要容器（触发条件标签） |
 | `dividerLine` | 分割线 |
 | `windowDimming` | OverlayDialog 背景变暗 |
 | `onSurfaceVariantSummary` | 副标题/摘要文字 |
@@ -285,17 +285,17 @@ Scaffold(
 ├──────────────────────────────┤
 │                              │
 │  ┌── 毛玻璃 Card ─────────┐ │  ← LazyColumn
-│  │ ☀ 日出时切换   [Switch]│ │    Card + textureBlur
+│  │ 🕐 08:00 定时 [Switch]│ │    Card + textureBlur
 │  │ [缩略图]         [立即]│ │
 │  └────────────────────────┘ │
 │                              │
 │  ┌── 毛玻璃 Card ─────────┐ │
-│  │ 🌙 日落后 30 分[Switch]│ │
+│  │ 🌓 跟随系统     [Switch]│ │
 │  │ [████ 色块]      [立即]│ │
 │  └────────────────────────┘ │
 │                              │
 │  ┌── 毛玻璃 Card ─────────┐ │
-│  │ 🕐 12:00        [Switch]│ │
+│  │ 🕐 12:00 定时 [Switch]│ │
 │  │ [缩略图]         [立即]│ │
 │  └────────────────────────┘ │
 │                              │
@@ -325,10 +325,7 @@ Scaffold(
 │  │ 固定时间     [08:00]   │ │  ← 点击弹出 OverlayDialog
 │  └────────────────────────┘ │    (NumberPicker 时/分)
 │  ┌─ BasicComponent ───────┐ │
-│  │ 日出         [+30 分]  │ │  ← 点击弹出偏移量 NumberPicker
-│  └────────────────────────┘ │
-│  ┌─ BasicComponent ───────┐ │
-│  │ 日落         [  0 分]  │ │
+│  │ 跟随系统深浅色 [已选择]│ │
 │  └────────────────────────┘ │
 │                              │
 │  壁纸来源:                  │  ← 分组标题
@@ -352,7 +349,7 @@ Scaffold(
 - `SmallTitle` — 分组标题
 - `BasicComponent` — 每行设置项（标题 + 右侧操作区）
 - `OverlayDialog` — 时间选择器（内含 2 个 NumberPicker）
-- `NumberPicker` — 时/分/偏移量选择
+- `NumberPicker` — 时/分选择
 - `ColorPicker` — 纯色选择
 - `TextButton` — 删除按钮
 
@@ -365,9 +362,10 @@ Scaffold(
 │  主题                      │  ← ArrowPreference → 主题页
 │  跟随系统                  │
 ├──────────────────────────────┤
-│  位置                      │  ← 分组
-│  手动设置经纬度    →       │  ← ArrowPreference → 输入页
-│  当前位置: 已定位          │
+│  后台稳定性                │  ← 分组
+│  后台驻留服务      [Switch]│  ← SwitchPreference
+│  忽略电池优化      →       │  ← ArrowPreference
+│  自启动管理        →       │  ← ArrowPreference
 ├──────────────────────────────┤
 │  通知                      │
 │  壁纸切换通知      [Switch]│  ← SwitchPreference

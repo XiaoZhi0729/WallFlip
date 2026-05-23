@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">WallFlip</string>
+    <string name="live_wallpaper_description">WallFlip 自动换壁纸服务</string>
 </resources>

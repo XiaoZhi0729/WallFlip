@@ -9,7 +9,7 @@ class ZoomNavTransitionState {
     val sharedElements = mutableStateMapOf<String, @Composable () -> Unit>()
     val hiddenElementKeys = mutableStateListOf<String>()
 
-    val sharedElementRects = mutableMapOf<String, Rect>()
+    val sharedElementRects = mutableStateMapOf<String, Rect>()
     val sharedElementCorners = mutableMapOf<String, Float>() 
 
     fun registerSharedElement(key: String, content: @Composable () -> Unit) {

@@ -2,7 +2,11 @@
 
 package com.xz.wallflip.ui.about
 
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,18 +21,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,18 +39,22 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import com.xz.wallflip.data.preferences.AppPreferences
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,20 +65,12 @@ import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.ui.about.blend.ColorBlendToken
 import com.xz.wallflip.ui.about.effect.BgEffectBackground
 import kotlinx.coroutines.flow.onEach
-import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
-import top.yukonga.miuix.kmp.basic.DropdownDefaults
-import top.yukonga.miuix.kmp.basic.DropdownImpl
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
-import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.VerticalScrollBar
@@ -89,11 +86,8 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
-import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
-import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.shapes.SmoothRoundedCornerShape
-import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.theme.miuixShape
@@ -103,10 +97,19 @@ fun AboutPage(
     nav: NavPath<com.xz.wallflip.navigation.Screen>,
     padding: PaddingValues,
 ) {
+    val context = LocalContext.current
+    val prefs = remember { AppPreferences(context) }
     val topAppBarScrollBehavior = MiuixScrollBehavior()
     val lazyListState = rememberLazyListState()
     val textureState = rememberAboutTextureState()
     var logoHeightPx by remember { mutableIntStateOf(0) }
+    var hasUpdate by remember { mutableStateOf(prefs.hasUpdateAvailable) }
+
+    LaunchedEffect(Unit) {
+        val result = com.xz.wallflip.update.UpdateChecker.check(com.xz.wallflip.BuildConfig.VERSION_CODE) is com.xz.wallflip.update.CheckResult.HasUpdate
+        prefs.hasUpdateAvailable = result
+        hasUpdate = result
+    }
 
     val scrollProgress by remember {
         derivedStateOf {
@@ -200,11 +203,7 @@ fun AboutPage(
                 ),
                 title = "关于",
                 scrollBehavior = topAppBarScrollBehavior,
-                color = if (textureState.blurEnable) {
-                    Color.Transparent
-                } else {
-                    colorScheme.background.copy(alpha = topAppBarMaterialAlpha)
-                },
+                color = colorScheme.background.copy(alpha = topAppBarMaterialAlpha),
                 titleColor = colorScheme.onSurface.copy(alpha = scrollProgress),
                 defaultWindowInsetsPadding = false,
                 navigationIcon = {
@@ -229,8 +228,12 @@ fun AboutPage(
             currentConfigValue = currentConfigValue,
             logoBlend = logoBlend,
             onLogoHeightChanged = { logoHeightPx = it },
+            hasUpdate = hasUpdate,
             onNavigateToLicense = {
                 nav.push(com.xz.wallflip.navigation.Screen.LicenseDetail, NavTransitionType.SwipeRight)
+            },
+            onNavigateToChangelog = {
+                nav.push(com.xz.wallflip.navigation.Screen.Changelog, NavTransitionType.SwipeRight)
             },
         )
     }
@@ -279,11 +282,12 @@ private fun AboutContent(
     currentConfigValue: List<BlendColorEntry>,
     logoBlend: List<BlendColorEntry>,
     onLogoHeightChanged: (Int) -> Unit,
+    hasUpdate: Boolean,
     onNavigateToLicense: () -> Unit,
+    onNavigateToChangelog: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
 
-    var showTextureSet by remember { mutableStateOf(false) }
     val scrollPadding = pageContentPadding(
         padding,
         padding,
@@ -309,6 +313,8 @@ private fun AboutContent(
     var iconProgress by remember { mutableFloatStateOf(0f) }
     var projectNameProgress by remember { mutableFloatStateOf(0f) }
     var versionCodeProgress by remember { mutableFloatStateOf(0f) }
+    var updateButtonProgress by remember { mutableFloatStateOf(0f) }
+    var updateButtonY by remember { mutableFloatStateOf(0f) }
     var initialLogoAreaY by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(lazyListState) {
@@ -318,6 +324,7 @@ private fun AboutContent(
                     if (iconProgress != 1f) iconProgress = 1f
                     if (projectNameProgress != 1f) projectNameProgress = 1f
                     if (versionCodeProgress != 1f) versionCodeProgress = 1f
+                    if (updateButtonProgress != 1f) updateButtonProgress = 1f
                     return@onEach
                 }
 
@@ -349,11 +356,15 @@ private fun AboutContent(
         effectBackground = textureState.effectBackground,
         alpha = { 1f - scrollProgress },
     ) {
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    top = logoPadding.calculateTopPadding() + 52.dp,
+                    top = logoPadding.calculateTopPadding() + 80.dp,
                     start = logoPadding.calculateLeftPadding(LayoutDirection.Ltr),
                     end = logoPadding.calculateRightPadding(LayoutDirection.Ltr),
                 )
@@ -363,7 +374,7 @@ private fun AboutContent(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                modifier = Modifier.padding(bottom = 5.dp)
+                modifier = Modifier.padding(bottom = 10.dp)
                     .onGloballyPositioned { coordinates ->
                         if (projectNameY != 0f) return@onGloballyPositioned
                         val y = coordinates.positionInWindow().y
@@ -406,10 +417,76 @@ private fun AboutContent(
                         versionCodeY = y + size.height
                     },
                 color = colorScheme.onSurfaceVariantSummary,
-                text = "v" + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
+                text = "v" + BuildConfig.VERSION_NAME,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
             )
+        }
+        AnimatedVisibility(
+            visible = hasUpdate,
+            enter = fadeIn(tween(400)) + scaleIn(initialScale = 0.85f, animationSpec = tween(400)),
+            exit = ExitTransition.None,
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth(0.5f)
+                    .padding(
+                        top = logoPadding.calculateTopPadding() + 80.dp + logoHeightDp + 110.dp,
+                    )
+                    .graphicsLayer {
+                        val p = (scrollProgress * 12.0f).coerceIn(0f, 1f)
+                        alpha = 1 - p
+                        scaleX = 1 - (p * 0.05f)
+                        scaleY = 1 - (p * 0.05f)
+                    }
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = SmoothRoundedCornerShape(16.dp),
+                        ambientColor = Color.Black.copy(alpha = 0.4f),
+                        spotColor = Color.Black.copy(alpha = 0.4f),
+                    )
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.25f),
+                                Color.White.copy(alpha = 0.00f),
+                            ),
+                            start = Offset(0f, 0f),
+                            end = Offset(0f, Float.POSITIVE_INFINITY),
+                        ),
+                        shape = SmoothRoundedCornerShape(16.dp),
+                    )
+                    .textureBlur(
+                        backdrop = textureState.backdrop,
+                        shape = SmoothRoundedCornerShape(16.dp),
+                        blurRadius = textureState.blurRadius,
+                        noiseCoefficient = textureState.noiseCoefficient,
+                        colors = BlurColors(
+                            blendColors = currentConfigValue,
+                            brightness = textureState.brightness,
+                            contrast = textureState.contrast,
+                            saturation = textureState.saturation,
+                        ),
+                        enabled = textureState.blurEnable,
+                    ),
+                colors = CardDefaults.defaultColors(
+                    if (textureState.blurEnable) Color.Transparent else colorScheme.surfaceContainer,
+                    Color.Transparent,
+                ),
+                onClick = onNavigateToChangelog,
+            ) {
+                Text(
+                    text = "有新版本",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    color = if (isSystemInDarkTheme()) Color.White else Color.Black,
+                    fontSize = 18.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
         }
 
         // Scrollable content
@@ -429,16 +506,12 @@ private fun AboutContent(
                 Box(
                     Modifier
                         .fillMaxWidth()
+                        .clickable { onNavigateToChangelog() }
                         .height(
-                            logoHeightDp + 52.dp + logoPadding.calculateTopPadding() - scrollPadding.calculateTopPadding() + 126.dp,
+                            logoHeightDp + 52.dp + logoPadding.calculateTopPadding() - scrollPadding.calculateTopPadding() + 230.dp,
                         )
                         .onSizeChanged { size ->
                             onLogoHeightChanged(size.height)
-                        }
-                        .pointerInput(Unit) {
-                            detectTapGestures {
-                                showTextureSet = true
-                            }
                         }
                         .onGloballyPositioned { coordinates ->
                             val y = coordinates.positionInWindow().y
@@ -504,225 +577,6 @@ private fun AboutContent(
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
             trackPadding = scrollPadding,
         )
-    }
-
-    OverlayBottomSheet(
-        show = showTextureSet,
-        title = "纹理设置",
-        onDismissRequest = {
-            showTextureSet = false
-        },
-        insideMargin = DpSize(0.dp, 0.dp),
-    ) {
-        LazyColumn {
-            item {
-                val effectVariantOptions = listOf("OS2", "OS3")
-                val selectedIndex = if (textureState.isOs3Effect) 1 else 0
-                var isDropdownExpanded by remember { mutableStateOf(false) }
-                var isHoldDown by remember { mutableStateOf(false) }
-                val hapticFeedback = LocalHapticFeedback.current
-
-                BasicComponent(
-                    title = "特效变体",
-                    insideMargin = PaddingValues(16.dp, 0.dp, 16.dp, 0.dp),
-                    onClick = {
-                        isDropdownExpanded = !isDropdownExpanded
-                        if (isDropdownExpanded) {
-                            isHoldDown = true
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.ContextClick)
-                        }
-                    },
-                    holdDownState = isHoldDown,
-                    endActions = {
-                        Text(
-                            text = effectVariantOptions[selectedIndex],
-                            modifier = Modifier
-                                .padding(end = 8.dp)
-                                .align(Alignment.CenterVertically),
-                            fontSize = MiuixTheme.textStyles.body2.fontSize,
-                            color = colorScheme.onSurfaceVariantActions,
-                            textAlign = TextAlign.End,
-                        )
-
-                        DropdownArrowEndAction(
-                            actionColor = colorScheme.onSurfaceVariantActions,
-                        )
-
-                        OverlayListPopup(
-                            show = isDropdownExpanded,
-                            alignment = PopupPositionProvider.Align.End,
-                            onDismissRequest = { isDropdownExpanded = false },
-                            onDismissFinished = { isHoldDown = false },
-                        ) {
-                            val dismiss = LocalDismissState.current
-                            ListPopupColumn {
-                                effectVariantOptions.forEachIndexed { index, text ->
-                                    key(index) {
-                                        DropdownImpl(
-                                            text = text,
-                                            optionSize = effectVariantOptions.size,
-                                            isSelected = selectedIndex == index,
-                                            dropdownColors = DropdownDefaults.dropdownColors(),
-                                            index = index,
-                                            onSelectedIndexChange = { selectedIdx ->
-                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
-                                                textureState.isOs3Effect = (selectedIdx == 1)
-                                                dismiss?.invoke()
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    },
-                )
-            }
-            item {
-                BasicComponent(
-                    title = "启用特效背景",
-                    endActions = {
-                        Switch(
-                            textureState.effectBackground,
-                            {
-                                textureState.effectBackground = it
-                            },
-                        )
-                    },
-                    insideMargin = PaddingValues(16.dp, 16.dp, 16.dp, 0.dp),
-                )
-            }
-            item {
-                BasicComponent(
-                    title = "启用动态背景",
-                    endActions = {
-                        Switch(
-                            textureState.dynamicBackground,
-                            {
-                                textureState.dynamicBackground = it
-                            },
-                        )
-                    },
-                    insideMargin = PaddingValues(16.dp, 16.dp, 16.dp, 0.dp),
-                )
-            }
-            item {
-                BasicComponent(
-                    title = "启用模糊",
-                    endActions = {
-                        Switch(
-                            textureState.blurEnable,
-                            {
-                                textureState.blurEnable = it
-                            },
-                        )
-                    },
-                    insideMargin = PaddingValues(16.dp, 16.dp, 16.dp, 0.dp),
-                )
-            }
-            item {
-                // Blur radius
-                BasicComponent(
-                    title = "模糊半径",
-                    endActions = { ValueText("${textureState.blurRadius.toInt()}") },
-                    bottomAction = {
-                        Slider(
-                            value = textureState.blurRadius / 200f,
-                            onValueChange = { textureState.blurRadius = it * 200f },
-                        )
-                    },
-                    insideMargin = PaddingValues(16.dp, 16.dp, 16.dp, 0.dp),
-                )
-            }
-            item {
-                // Noise
-                BasicComponent(
-                    title = "噪点",
-                    endActions = { ValueText("${(textureState.noiseCoefficient * 10000).toInt() / 10000f}") },
-                    bottomAction = {
-                        Slider(
-                            value = textureState.noiseCoefficient / 0.1f,
-                            onValueChange = { textureState.noiseCoefficient = it * 0.1f },
-                        )
-                    },
-                    insideMargin = PaddingValues(16.dp, 16.dp, 16.dp, 0.dp),
-                )
-            }
-            item {
-                // Brightness
-                BasicComponent(
-                    title = "亮度",
-                    endActions = { ValueText("${(textureState.brightness * 100).toInt() / 100f}") },
-                    bottomAction = {
-                        Slider(
-                            value = (textureState.brightness + 1f) / 2f,
-                            onValueChange = { textureState.brightness = it * 2f - 1f },
-                        )
-                    },
-                    insideMargin = PaddingValues(16.dp, 16.dp, 16.dp, 0.dp),
-                )
-            }
-            item {
-                // Contrast
-                BasicComponent(
-                    title = "对比度",
-                    endActions = { ValueText("${(textureState.contrast * 100).toInt() / 100f}") },
-                    bottomAction = {
-                        Slider(
-                            value = textureState.contrast / 3f,
-                            onValueChange = { textureState.contrast = it * 3f },
-                        )
-                    },
-                    insideMargin = PaddingValues(16.dp, 16.dp, 16.dp, 0.dp),
-                )
-            }
-            item {
-                // Saturation
-                BasicComponent(
-                    title = "饱和度",
-                    endActions = { ValueText("${(textureState.saturation * 100).toInt() / 100f}") },
-                    bottomAction = {
-                        Slider(
-                            value = textureState.saturation / 3f,
-                            onValueChange = { textureState.saturation = it * 3f },
-                        )
-                    },
-                    insideMargin = PaddingValues(16.dp, 16.dp, 16.dp, 0.dp),
-                )
-            }
-            item {
-                // Blend mode
-                val currentConfigName = configEntries.getOrNull(textureState.blendModeIndex)?.key ?: "Default"
-                val modeId = blendConfigs[currentConfigName]
-                BasicComponent(
-                    title = "混合模式",
-                    endActions = {
-                        ValueText(currentConfigName + if (modeId != null) " ($modeId)" else "")
-                    },
-                    bottomAction = {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            TextButton(
-                                text = "上一个",
-                                onClick = {
-                                    textureState.blendModeIndex = (textureState.blendModeIndex - 1 + blendConfigs.size) % blendConfigs.size
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                text = "下一个",
-                                onClick = {
-                                    textureState.blendModeIndex = (textureState.blendModeIndex + 1) % blendConfigs.size
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    },
-                )
-            }
-            item { Spacer(modifier = Modifier.height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) }
-        }
     }
 }
 

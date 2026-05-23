@@ -12,13 +12,8 @@ class WallpaperReceiver : BroadcastReceiver() {
         val ruleId = intent.getLongExtra("rule_id", -1)
         if (ruleId == -1L) return
 
-        val isDay = intent.getBooleanExtra("is_day", true)
-
         val workRequest = OneTimeWorkRequestBuilder<WallpaperWorker>()
-            .setInputData(workDataOf(
-                "rule_id" to ruleId,
-                "is_day" to isDay
-            ))
+            .setInputData(workDataOf("rule_id" to ruleId))
             .build()
 
         WorkManager.getInstance(context).enqueue(workRequest)

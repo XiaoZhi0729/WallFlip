@@ -15,15 +15,20 @@ class ConfigurationChangeReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_CONFIGURATION_CHANGED) return
 
         val pendingResult = goAsync()
+        val isDarkMode = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                // 延迟一小段时间，等待系统配置完全稳定
+                kotlinx.coroutines.delay(200)
+                
                 val app = context.applicationContext as WallFlipApp
                 val repository = app.repository
                 val scheduler = app.scheduler
 
                 repository.getEnabledRules()
                     .filter { it.trigger == TriggerCondition.SystemThemeMode }
-                    .forEach { scheduler.scheduleRule(it, applyImmediately = true) }
+                    .forEach { scheduler.scheduleRule(it, applyImmediately = true, isDarkOverride = isDarkMode) }
             } finally {
                 pendingResult.finish()
             }

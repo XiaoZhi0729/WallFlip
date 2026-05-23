@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
 
@@ -8,23 +9,59 @@ android {
     namespace = "com.xz.wallflip"
     compileSdk = 37
 
+    val releaseStoreFile = providers.environmentVariable("WALLFLIP_RELEASE_STORE_FILE").orNull
+    val releaseStorePassword = providers.environmentVariable("WALLFLIP_RELEASE_STORE_PASSWORD").orNull
+    val releaseKeyAlias = providers.environmentVariable("WALLFLIP_RELEASE_KEY_ALIAS").orNull
+    val releaseKeyPassword = providers.environmentVariable("WALLFLIP_RELEASE_KEY_PASSWORD").orNull
+    val hasReleaseSigning = listOf(
+        releaseStoreFile,
+        releaseStorePassword,
+        releaseKeyAlias,
+        releaseKeyPassword
+    ).all { !it.isNullOrBlank() }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.xz.wallflip"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 4
+        versionName = "0.4.0-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        resourceConfigurations += setOf("zh", "zh-rCN", "en")
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
     compileOptions {
@@ -37,6 +74,9 @@ android {
     }
     lint {
         abortOnError = true
+    }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 }
 
@@ -51,11 +91,6 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
-    implementation("androidx.compose.material:material-icons-extended:1.7.6")
-    implementation("androidx.compose.foundation:foundation:1.7.6")
-
-    // Haze blur effect
-    implementation("dev.chrisbanes.haze:haze:1.1.0")
 
     // Kotlinx Serialization
     implementation(libs.kotlinx.serialization.json)
@@ -72,9 +107,6 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
 
-    // Gson
-    implementation(libs.gson)
-
     // MIUIX modules (通过复合构建引入)
     implementation(libs.miuix.core)
     implementation(libs.miuix.ui)
@@ -88,9 +120,6 @@ dependencies {
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.navigationevent.compose)
     implementation(libs.androidx.collection)
-
-    // Material3 (保留部分组件作为补充)
-    implementation(libs.androidx.compose.material3)
 
     // Testing
     testImplementation(libs.junit)

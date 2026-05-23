@@ -56,6 +56,7 @@ class ZoomNavTransition(
         val elementKey = sharedElementKey
         
         Box(
+            contentAlignment = androidx.compose.ui.Alignment.Center,
             modifier = modifier
                 .fillMaxSize()
                 .onSizeChanged { 
@@ -73,6 +74,7 @@ class ZoomNavTransition(
 
                     if (sharedContent != null) {
                         Box(
+                            contentAlignment = androidx.compose.ui.Alignment.Center,
                             modifier = Modifier
                                 .layout { measurable, constraints ->
                                     val tProxy = 1f - topProgress
@@ -100,11 +102,13 @@ class ZoomNavTransition(
                                     val startH = topRect.height
                                     val startCx = topRect.left + startW / 2f
                                     val startCy = topRect.top + startH / 2f
-                                    val curCx = startCx + (screenWidth / 2f - startCx) * tP
-                                    val curCy = startCy + (screenHeight / 2f - startCy) * tP
+                                    val effectiveHalfW = if (screenWidth > 0f) screenWidth / 2f else size.width / 2f
+                                    val effectiveHalfH = if (screenHeight > 0f) screenHeight / 2f else size.height / 2f
+                                    val curCx = startCx + (effectiveHalfW - startCx) * tP
+                                    val curCy = startCy + (effectiveHalfH - startCy) * tP
                                     val easeOutManual = if (appearance == NavItemAppearance.Exiting) tP else 1f
-                                    translationX = (curCx - size.width / 2f) + offsetXAnim.value * easeOutManual
-                                    translationY = (curCy - size.height / 2f) + offsetYAnim.value * easeOutManual
+                                    translationX = (curCx - effectiveHalfW) + offsetXAnim.value * easeOutManual
+                                    translationY = (curCy - effectiveHalfH) + offsetYAnim.value * easeOutManual
                                     scaleX = 1f + (scaleAnim.value - 1f) * easeOutManual
                                     scaleY = scaleX
                                     rotationZ = rotAnim.value * easeOutManual

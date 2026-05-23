@@ -27,31 +27,31 @@ object LiveWallpaperState {
     }
 
     fun saveCurrentWallpaper(context: Context, source: WallpaperSource) {
+        val current = getCurrentWallpaper(context)
+        if (current == source) {
+            Log.d(TAG, "saveCurrentWallpaper: Source unchanged, skipping update")
+            return
+        }
+
         Log.d(TAG, "saveCurrentWallpaper: Saving wallpaper source: $source")
         val prefs = getPrefs(context)
         val jsonString = json.encodeToString(source)
         Log.d(TAG, "saveCurrentWallpaper: JSON string: $jsonString")
         val timestamp = System.currentTimeMillis()
-        val success = prefs.edit()
+        
+        prefs.edit()
             .putString(KEY_CURRENT_WALLPAPER_SOURCE, jsonString)
             .putLong(KEY_UPDATE_TIMESTAMP, timestamp)
-            .commit()
-        Log.d(TAG, "saveCurrentWallpaper: Commit success: $success")
+            .apply()
 
         // 发送广播通知
-        if (success) {
-            val intent = Intent(LiveWallpaperUpdateReceiver.ACTION_WALLPAPER_UPDATED).apply {
-                putExtra(LiveWallpaperUpdateReceiver.EXTRA_WALLPAPER_SOURCE_JSON, jsonString)
-                putExtra(LiveWallpaperUpdateReceiver.EXTRA_UPDATE_TIMESTAMP, timestamp)
-                setPackage(context.packageName)
-            }
-            context.sendBroadcast(intent)
-            Log.d(TAG, "saveCurrentWallpaper: Broadcast sent")
-
-            // 读回验证
-            val readBack = getCurrentWallpaper(context)
-            Log.d(TAG, "saveCurrentWallpaper: Read-back verification: ${readBack == source}")
+        val intent = Intent(LiveWallpaperUpdateReceiver.ACTION_WALLPAPER_UPDATED).apply {
+            putExtra(LiveWallpaperUpdateReceiver.EXTRA_WALLPAPER_SOURCE_JSON, jsonString)
+            putExtra(LiveWallpaperUpdateReceiver.EXTRA_UPDATE_TIMESTAMP, timestamp)
+            setPackage(context.packageName)
         }
+        context.sendBroadcast(intent)
+        Log.d(TAG, "saveCurrentWallpaper: Broadcast sent")
     }
 
     fun getCurrentWallpaper(context: Context): WallpaperSource? {
@@ -69,7 +69,7 @@ object LiveWallpaperState {
         val timestamp = System.currentTimeMillis()
         prefs.edit()
             .putLong(KEY_UPDATE_TIMESTAMP, timestamp)
-            .commit()
+            .apply()
 
         // 发送广播通知
         val intent = Intent(LiveWallpaperUpdateReceiver.ACTION_WALLPAPER_UPDATED).apply {

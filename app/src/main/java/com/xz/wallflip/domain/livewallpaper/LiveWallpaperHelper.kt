@@ -23,8 +23,15 @@ object LiveWallpaperHelper {
     fun isWallFlipLiveWallpaperActive(context: Context): Boolean {
         val wallpaperManager = WallpaperManager.getInstance(context)
         val info = wallpaperManager.wallpaperInfo
-        val isActive = info?.packageName == context.packageName
-        Log.d(TAG, "isWallFlipLiveWallpaperActive: ${isActive} (current wallpaper: ${info?.packageName})")
+        val expectedService = ComponentName(context, WallFlipLiveWallpaperService::class.java)
+        val actualService = info?.serviceName?.let { serviceName ->
+            ComponentName(info.packageName, serviceName)
+        }
+        val isActive = actualService == expectedService
+        Log.d(
+            TAG,
+            "isWallFlipLiveWallpaperActive: $isActive (expected=$expectedService, actual=$actualService, currentPackage=${info?.packageName})"
+        )
         return isActive
     }
 
@@ -82,28 +89,6 @@ object LiveWallpaperHelper {
             Log.d(TAG, "openLiveWallpaperChooser: Activity started successfully")
         } catch (e: Exception) {
             Log.e(TAG, "openLiveWallpaperChooser: Failed", e)
-            Toast.makeText(context, "无法打开壁纸设置：${e.message}", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    fun openWallpaperSettings(context: Context) {
-        try {
-            Log.d(TAG, "openWallpaperSettings: Starting")
-            val intent = Intent(Intent.ACTION_SET_WALLPAPER).apply {
-                if (context.findActivity() == null) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            }
-            val chooserIntent = Intent.createChooser(intent, "选择壁纸").apply {
-                if (context.findActivity() == null) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            }
-            val finalContext = context.findActivity() ?: context
-            finalContext.startActivity(chooserIntent)
-            Log.d(TAG, "openWallpaperSettings: Wallpaper settings opened successfully")
-        } catch (e: Exception) {
-            Log.e(TAG, "openWallpaperSettings: Failed to open wallpaper settings", e)
             Toast.makeText(context, "无法打开壁纸设置：${e.message}", Toast.LENGTH_LONG).show()
         }
     }

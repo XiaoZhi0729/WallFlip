@@ -21,17 +21,11 @@ class RuleEditorViewModel(
     private val _name = MutableStateFlow("")
     val name: StateFlow<String> = _name.asStateFlow()
 
-    private val _triggerType = MutableStateFlow(TriggerType.DAY_NIGHT)
+    private val _triggerType = MutableStateFlow(TriggerType.SYSTEM_THEME)
     val triggerType: StateFlow<TriggerType> = _triggerType.asStateFlow()
 
     private val _fixedTime = MutableStateFlow(LocalTime.of(8, 0))
     val fixedTime: StateFlow<LocalTime> = _fixedTime.asStateFlow()
-
-    private val _sunriseOffsetMinutes = MutableStateFlow(0)
-    val sunriseOffsetMinutes: StateFlow<Int> = _sunriseOffsetMinutes.asStateFlow()
-
-    private val _sunsetOffsetMinutes = MutableStateFlow(0)
-    val sunsetOffsetMinutes: StateFlow<Int> = _sunsetOffsetMinutes.asStateFlow()
 
     private val _dayWallpaper = MutableStateFlow<WallpaperSource?>(null)
     val dayWallpaper: StateFlow<WallpaperSource?> = _dayWallpaper.asStateFlow()
@@ -69,11 +63,6 @@ class RuleEditorViewModel(
                         _triggerType.value = TriggerType.FIXED_TIME
                         _fixedTime.value = trigger.time
                     }
-                    is TriggerCondition.DayNightMode -> {
-                        _triggerType.value = TriggerType.DAY_NIGHT
-                        _sunriseOffsetMinutes.value = trigger.sunriseOffsetMinutes
-                        _sunsetOffsetMinutes.value = trigger.sunsetOffsetMinutes
-                    }
                     TriggerCondition.SystemThemeMode -> {
                         _triggerType.value = TriggerType.SYSTEM_THEME
                     }
@@ -94,20 +83,19 @@ class RuleEditorViewModel(
         _fixedTime.value = time
     }
 
-    fun updateSunriseOffsetMinutes(minutes: Int) {
-        _sunriseOffsetMinutes.value = minutes
-    }
-
-    fun updateSunsetOffsetMinutes(minutes: Int) {
-        _sunsetOffsetMinutes.value = minutes
-    }
-
     fun updateDayWallpaper(source: WallpaperSource) {
         _dayWallpaper.value = source
     }
 
     fun updateNightWallpaper(source: WallpaperSource) {
         _nightWallpaper.value = source
+    }
+
+    fun syncSavedWallpapers(dayWallpaper: WallpaperSource, nightWallpaper: WallpaperSource?) {
+        _dayWallpaper.value = dayWallpaper
+        _nightWallpaper.value = nightWallpaper
+        loadedDayWallpaper = dayWallpaper
+        loadedNightWallpaper = nightWallpaper
     }
 
     fun updateLockScreenChangeEnabled(enabled: Boolean) {
@@ -130,10 +118,6 @@ class RuleEditorViewModel(
         viewModelScope.launch {
             val trigger = when (_triggerType.value) {
                 TriggerType.FIXED_TIME -> TriggerCondition.FixedTime(_fixedTime.value)
-                TriggerType.DAY_NIGHT -> TriggerCondition.DayNightMode(
-                    sunriseOffsetMinutes = _sunriseOffsetMinutes.value,
-                    sunsetOffsetMinutes = _sunsetOffsetMinutes.value
-                )
                 TriggerType.SYSTEM_THEME -> TriggerCondition.SystemThemeMode
             }
 
@@ -165,7 +149,6 @@ class RuleEditorViewModel(
                 return@launch
             }
 
-            // 编辑已有规则
             val existingRule = repository.getRuleById(ruleId)
             if (existingRule == null) {
                 _saveError.value = "规则已被删除"
@@ -183,10 +166,6 @@ class RuleEditorViewModel(
                 latest = existingRule.nightWallpaper
             )
 
-            if (daySource == null) {
-                _saveError.value = "请选择日间壁纸"
-                return@launch
-            }
             if (nightSource == null) {
                 _saveError.value = "请选择夜间壁纸"
                 return@launch
@@ -208,7 +187,7 @@ class RuleEditorViewModel(
             loadedNightWallpaper = nightSource
 
             if (rule.enabled) {
-                scheduler.scheduleRule(rule, applyImmediately = false)
+                scheduler.scheduleRule(rule, applyImmediately = true)
             }
 
             onSuccess()
@@ -217,7 +196,6 @@ class RuleEditorViewModel(
 }
 
 enum class TriggerType {
-    DAY_NIGHT,
     SYSTEM_THEME,
     FIXED_TIME
 }

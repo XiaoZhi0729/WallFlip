@@ -24,7 +24,6 @@ object BatteryOptimizationHelper {
     @SuppressLint("BatteryLife")
     fun requestIgnoreBatteryOptimizations(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Toast.makeText(context, "请在接下来的弹窗或设置中选择“允许”或“无限制”以保证壁纸正常切换", Toast.LENGTH_LONG).show()
             try {
                 val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                     data = Uri.parse("package:${context.packageName}")
@@ -42,7 +41,6 @@ object BatteryOptimizationHelper {
 
     fun openAutoStartSettings(context: Context) {
         val manufacturer = Build.MANUFACTURER.lowercase()
-        Toast.makeText(context, "请开启“自启动”并关闭“省电策略”限制", Toast.LENGTH_LONG).show()
         val intent = Intent()
         try {
             when {

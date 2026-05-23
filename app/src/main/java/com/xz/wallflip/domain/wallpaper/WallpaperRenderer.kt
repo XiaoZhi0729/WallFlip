@@ -15,7 +15,8 @@ object WallpaperRenderer {
         source: Bitmap,
         targetWidth: Int,
         targetHeight: Int,
-        transform: WallpaperTransform
+        transform: WallpaperTransform,
+        density: Float
     ): Bitmap {
         val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
@@ -42,7 +43,7 @@ object WallpaperRenderer {
 
         var current = output
         try {
-            val blurred = current.applyBlur(transform.blurRadius)
+            val blurred = current.applyBlur(transform.blurRadius, density)
             if (blurred !== current) {
                 current.recycle()
                 current = blurred
@@ -61,52 +62,50 @@ object WallpaperRenderer {
         }
     }
 
-    // 注意：如果创建新 Bitmap，调用者负责回收原 Bitmap
-    private fun Bitmap.applyBlur(radius: Float): Bitmap {
+    private fun Bitmap.applyBlur(radius: Float, density: Float): Bitmap {
+        // 🌟 修正点 1：转换为安全整型，杜绝浮点数精度匹配失效
         val safeRadius = radius.roundToInt().coerceIn(0, 300)
         if (safeRadius <= 0) return this
 
-        // 自适应降采样：根据模糊半径选择缩放比例
-        // 半径越大，降采样越激进，性能提升越明显
-        val scale = when {
-            safeRadius > 50 -> 0.25f  // 大模糊：缩小到 1/4（16 倍性能提升）
-            safeRadius > 25 -> 0.5f   // 中模糊：缩小到 1/2（4 倍性能提升）
-            else -> 1f                // 小模糊：不降采样
+        // 🎯 档位对齐：与 UI 层的 6dp, 16dp, 28dp, 48dp 绝对同步
+        val (targetWidth, blurDp) = when {
+            safeRadius <= 6  -> 300 to 6f
+            safeRadius <= 12 -> 150 to 16f
+            safeRadius <= 18 -> 80 to 28f
+            else             -> 40 to 48f
         }
 
-        // 如果需要降采样，先缩小图片
-        val workingBitmap = if (scale < 1f) {
-            val smallWidth = (width * scale).toInt().coerceAtLeast(1)
-            val smallHeight = (height * scale).toInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(this, smallWidth, smallHeight, true)
-        } else {
-            this
-        }
+        val ratio = height.toFloat() / width.toFloat()
+        val smallWidth = targetWidth.coerceAtMost(width)
+        val smallHeight = (smallWidth * ratio).roundToInt().coerceAtLeast(1)
 
-        // 在缩小后的图片上执行模糊（像素数减少 4-16 倍）
-        val smallWidth = workingBitmap.width
-        val smallHeight = workingBitmap.height
-        val adjustedRadius = (safeRadius * scale).roundToInt().coerceAtLeast(1)
+        // 计算物理像素半径：(blurDp * density) 是全屏基准，再按比例投影到降维画布
+        val cpuBlurRadius = (blurDp * density * (smallWidth.toFloat() / width.toFloat())).roundToInt().coerceAtLeast(1)
+
+        // 📝 真实数据验证日志 1：后台壁纸实际服务层
+        android.util.Log.d(
+            "WallFlipBlur", 
+            "[Renderer 底层实际桌面] 壁纸原图物理宽: ${width}px, 高: ${height}px | " +
+            "降维画布宽: ${smallWidth}px, 高: ${smallHeight}px | " +
+            "计算出的物理模糊半径: ${cpuBlurRadius}px (对应: ${blurDp}dp)"
+        )
+
+        val workingBitmap = Bitmap.createScaledBitmap(this, smallWidth, smallHeight, true)
 
         val input = IntArray(smallWidth * smallHeight)
         val output = IntArray(smallWidth * smallHeight)
         workingBitmap.getPixels(input, 0, smallWidth, 0, 0, smallWidth, smallHeight)
 
-        repeat(3) {
-            boxBlurHorizontal(input, output, smallWidth, smallHeight, adjustedRadius)
-            boxBlurVertical(output, input, smallWidth, smallHeight, adjustedRadius)
+        repeat(2) {
+            boxBlurHorizontal(input, output, smallWidth, smallHeight, cpuBlurRadius)
+            boxBlurVertical(output, input, smallWidth, smallHeight, cpuBlurRadius)
         }
 
+        // 🌟 修正点 2：彻底消灭 Bug！第4个参数起始 x 坐标必须是 0
         workingBitmap.setPixels(input, 0, smallWidth, 0, 0, smallWidth, smallHeight)
 
-        // 如果降采样了，放大回原尺寸
-        val blurred = if (scale < 1f) {
-            val result = Bitmap.createScaledBitmap(workingBitmap, width, height, true)
-            workingBitmap.recycle()
-            result
-        } else {
-            workingBitmap
-        }
+        val blurred = Bitmap.createScaledBitmap(workingBitmap, width, height, true)
+        workingBitmap.recycle()
 
         return blurred
     }

@@ -71,7 +71,7 @@ fun AppIntroPage(
                         color = MiuixTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "根据时间、系统深浅色和锁屏状态自动切换壁纸，让日间和夜间切换更自然。",
+                        text = "根据时间、系统深浅色和锁屏状态自动切换壁纸，让不同场景下的壁纸更自然。",
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -93,10 +93,6 @@ fun AppIntroPage(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
                 ) {
-                    BasicComponent(
-                        title = "日出日落自动",
-                        summary = "根据当前位置计算日出和日落时间，切换日间和夜间壁纸。",
-                    )
                     BasicComponent(
                         title = "跟随系统主题",
                         summary = "系统切换浅色或深色模式时，自动应用对应壁纸。",
@@ -126,10 +122,6 @@ fun AppIntroPage(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
                 ) {
-                    BasicComponent(
-                        title = "位置权限",
-                        summary = "用于日出日落规则计算当地时间。",
-                    )
                     BasicComponent(
                         title = "精确闹钟权限",
                         summary = "用于保证定时规则尽量准点触发。",

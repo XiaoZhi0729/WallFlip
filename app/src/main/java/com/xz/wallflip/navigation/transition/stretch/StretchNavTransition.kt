@@ -274,8 +274,8 @@ class StretchNavTransition(
                         val t = 1f - topProgress
                         renderEffect = if (25f * t > 0.5f) BlurEffect(25f * t, 25f * t) else null
                     }
-            ) { 
-                content() 
+            ) {
+                content()
             }
             Box(
                 modifier = Modifier

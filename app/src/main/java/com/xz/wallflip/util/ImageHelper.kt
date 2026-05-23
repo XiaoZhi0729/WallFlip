@@ -44,6 +44,17 @@ object ImageHelper {
         }
     }
 
+    fun decodeBitmapFromUri(context: Context, uri: Uri): android.graphics.Bitmap? {
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { 
+                android.graphics.BitmapFactory.decodeStream(it)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "decodeBitmapFromUri: Failed to decode $uri", e)
+            null
+        }
+    }
+
     fun deleteWallpaperFile(context: Context, uri: Uri) {
         try {
             val wallpapersDir = File(context.filesDir, "wallpapers")

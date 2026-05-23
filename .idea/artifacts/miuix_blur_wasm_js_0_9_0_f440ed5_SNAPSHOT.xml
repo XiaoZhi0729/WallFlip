@@ -1,0 +1,8 @@
+<component name="ArtifactManager">
+  <artifact type="jar" name="miuix-blur-wasm-js-0.9.0-f440ed5-SNAPSHOT">
+    <output-path>$PROJECT_DIR$/miuix-main/miuix-main/miuix-blur/build/libs</output-path>
+    <root id="archive" name="miuix-blur-wasm-js-0.9.0-f440ed5-SNAPSHOT.jar">
+      <element id="module-output" name="compose-miuix-ui.miuix-blur.wasmJsMain" />
+    </root>
+  </artifact>
+</component>

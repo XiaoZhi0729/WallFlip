@@ -19,12 +19,16 @@ data class RuleEntity(
     val dayWallpaperColor: Int?,
     val dayWallpaperPortraitTransform: String?,
     val dayWallpaperLandscapeTransform: String?,
+    val dayWallpaperRenderedCachePath: String?,
+    val dayWallpaperRenderedLandscapeCachePath: String?,
     // 夜间壁纸
     val nightWallpaperType: String?,
     val nightWallpaperUri: String?,
     val nightWallpaperColor: Int?,
     val nightWallpaperPortraitTransform: String?,
     val nightWallpaperLandscapeTransform: String?,
+    val nightWallpaperRenderedCachePath: String?,
+    val nightWallpaperRenderedLandscapeCachePath: String?,
     val sortOrder: Int,
     val lockScreenChangeEnabled: Boolean,
     val createdAt: Long

@@ -19,12 +19,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.xz.wallflip.BuildConfig
+import com.xz.wallflip.data.preferences.AppPreferences
 import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
 import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.navigation.transition.zoom.ZoomNavTransitionState
 import com.xz.wallflip.navigation.ui.NavDisplay
+import com.xz.wallflip.navigation.ui.NavSharedElement
 import com.xz.wallflip.ui.about.AboutPage
 import com.xz.wallflip.ui.about.LicenseDetailPage
 import com.xz.wallflip.ui.editor.RuleEditorScreen
@@ -34,14 +37,24 @@ import com.xz.wallflip.ui.editor.WallpaperDualCropViewModel
 import com.xz.wallflip.ui.home.HomeScreen
 import com.xz.wallflip.ui.home.HomeViewModel
 import com.xz.wallflip.ui.settings.SettingsScreen
-import com.xz.wallflip.navigation.ui.NavSharedElement
+import com.xz.wallflip.ui.welcome.WelcomeDoneScreen
+import com.xz.wallflip.ui.welcome.WelcomeScreen
+import com.xz.wallflip.ui.welcome.WelcomeUpdateDoneScreen
+import com.xz.wallflip.ui.welcome.WelcomeUpdateScreen
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.shapes.SmoothRoundedCornerShape
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 sealed class Screen {
-    data object Home : Screen()
+    data object WelcomeIntro : Screen()
+    data object WelcomeSetup : Screen()
+    data object WelcomeDone : Screen()
+    data object WelcomeUpdate : Screen()
+    data object WelcomeUpdateDone : Screen()
+    data class Home(val playWelcomeEntryAnimation: Boolean = false) : Screen()
     data class RuleEditor(val ruleId: Long?, val sharedKey: String? = null) : Screen()
     data class WallpaperDualCropEditor(
         val ruleId: Long?,
@@ -51,6 +64,7 @@ sealed class Screen {
     data object Settings : Screen()
     data object About : Screen()
     data object LicenseDetail : Screen()
+    data object Changelog : Screen()
 }
 
 @Composable
@@ -61,33 +75,62 @@ fun WallFlipNavigation(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val prefs = remember { AppPreferences(context) }
     val homeViewModel = remember { HomeViewModel(context, repository, scheduler) }
 
-    // 用于在新建规则时，将 RuleEditorViewModel 共享给 WallpaperDualCropEditor
     var activeDraftRuleViewModel by remember { mutableStateOf<RuleEditorViewModel?>(null) }
 
-    // 使用 NavPath 替代 backStack
     val navPath = remember {
         NavPath<Screen>(
             animationScope = scope,
             sharedTransitionState = ZoomNavTransitionState()
         ).apply {
-            // 初始页面
-            push(Screen.Home, NavTransitionType.SwipeRight)
+            val initialScreen = when {
+                prefs.isFirstLaunch -> Screen.WelcomeIntro
+                prefs.lastSeenVersionCode < BuildConfig.VERSION_CODE -> Screen.WelcomeUpdate
+                else -> Screen.Home()
+            }
+            push(
+                item = initialScreen,
+                type = NavTransitionType.SwipeRight
+            )
         }
     }
 
-    // 使用 NavDisplay 渲染页面
     NavDisplay(
         path = navPath,
         modifier = modifier.fillMaxSize()
     ) { screen ->
         when (screen) {
+            is Screen.WelcomeIntro -> WelcomeScreen(
+                nav = navPath,
+                isSetup = false
+            )
+
+            is Screen.WelcomeSetup -> WelcomeScreen(
+                nav = navPath,
+                isSetup = true
+            )
+
+            is Screen.WelcomeDone -> WelcomeDoneScreen(
+                nav = navPath
+            )
+
+            is Screen.WelcomeUpdate -> WelcomeUpdateScreen(
+                nav = navPath
+            )
+
+            is Screen.WelcomeUpdateDone -> WelcomeUpdateDoneScreen(
+                nav = navPath,
+                repository = repository
+            )
+
             is Screen.Home -> HomeScreen(
                 nav = navPath,
                 viewModel = homeViewModel,
                 repository = repository,
                 scheduler = scheduler,
+                playWelcomeEntryAnimation = screen.playWelcomeEntryAnimation,
                 floatingActionButton = {
                     Box(
                         modifier = Modifier.padding(end = 28.dp, bottom = 28.dp),
@@ -95,25 +138,23 @@ fun WallFlipNavigation(
                     ) {
                         NavSharedElement(
                             key = "fab_add_rule",
-                            cornerRadius = 35.dp,
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    navPath.push(
-                                        item = Screen.RuleEditor(ruleId = null, sharedKey = "fab_add_rule"),
-                                        type = NavTransitionType.Zoom,
-                                        sharedKey = "fab_add_rule"
-                                    )
-                                }
+                            cornerRadius = 28.dp,
+                            modifier = Modifier.size(56.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(
                                         color = MiuixTheme.colorScheme.primary,
-                                        shape = CircleShape
-                                    ),
+                                        shape = SmoothRoundedCornerShape(28.dp)
+                                    )
+                                    .clickable {
+                                        navPath.push(
+                                            item = Screen.RuleEditor(ruleId = null, sharedKey = "fab_add_rule"),
+                                            type = NavTransitionType.Zoom,
+                                            sharedKey = "fab_add_rule"
+                                        )
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -131,11 +172,8 @@ fun WallFlipNavigation(
                 val viewModel = remember(screen.ruleId) {
                     RuleEditorViewModel(repository, scheduler, screen.ruleId)
                 }
-                if (screen.ruleId == null) {
-                    activeDraftRuleViewModel = viewModel
-                }
+                activeDraftRuleViewModel = viewModel
                 RuleEditorScreen(
-                    screen = screen,
                     nav = navPath,
                     viewModel = viewModel
                 )
@@ -143,8 +181,9 @@ fun WallFlipNavigation(
 
             is Screen.WallpaperDualCropEditor -> {
                 val viewModel = if (screen.ruleId != null) {
-                    remember(screen.ruleId) {
-                        WallpaperDualCropViewModel(repository, screen.ruleId)
+                    val editorViewModel = activeDraftRuleViewModel?.takeIf { it.ruleId == screen.ruleId }
+                    remember(screen.ruleId, editorViewModel) {
+                        WallpaperDualCropViewModel(repository, scheduler, screen.ruleId, editorViewModel)
                     }
                 } else {
                     val draft = activeDraftRuleViewModel
@@ -152,7 +191,6 @@ fun WallFlipNavigation(
                         if (draft != null) {
                             WallpaperDualCropViewModel(draft)
                         } else {
-                            // 理论上不应发生，但为了安全起见
                             null
                         }
                     }
@@ -177,6 +215,10 @@ fun WallFlipNavigation(
             )
 
             is Screen.LicenseDetail -> LicenseDetailPage(
+                nav = navPath
+            )
+
+            is Screen.Changelog -> com.xz.wallflip.ui.about.ChangelogPage(
                 nav = navPath
             )
         }

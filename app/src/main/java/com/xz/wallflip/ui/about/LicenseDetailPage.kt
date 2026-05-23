@@ -139,11 +139,10 @@ fun LicenseDetailPage(
             }
         },
     ) { paddingValues ->
-        // 计算 contentPadding（排除 top）
         val contentPadding = PaddingValues(
             start = paddingValues.calculateStartPadding(layoutDirection),
             end = paddingValues.calculateEndPadding(layoutDirection),
-            bottom = paddingValues.calculateBottomPadding(),
+            bottom = 0.dp,
         )
 
         // 外层 Box：backdrop 层
@@ -159,12 +158,15 @@ fun LicenseDetailPage(
                     .fillMaxSize()
                     .padding(contentPadding)
             ) {
-                // 内层：滚动内容
+                // 内层：列表内容
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
-                    contentPadding = PaddingValues(top = paddingValues.calculateTopPadding())
+                    contentPadding = PaddingValues(
+                        top = paddingValues.calculateTopPadding(),
+                        bottom = paddingValues.calculateBottomPadding()
+                    )
                 ) {
                     item {
                         Box(modifier = Modifier.height(12.dp))

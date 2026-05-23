@@ -5,9 +5,9 @@ data class WallpaperRule(
     val name: String,
     val enabled: Boolean = false,
     val trigger: TriggerCondition,
-    // 浅色/日间壁纸（SystemThemeMode/DayNightMode 必填，FixedTime 使用此字段）
+    // 浅色壁纸
     val dayWallpaper: WallpaperSource,
-    // 深色/夜间壁纸（SystemThemeMode/DayNightMode 使用）
+    // 深色壁纸
     val nightWallpaper: WallpaperSource? = null,
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),

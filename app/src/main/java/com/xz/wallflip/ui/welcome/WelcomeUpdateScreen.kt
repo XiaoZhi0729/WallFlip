@@ -1,0 +1,442 @@
+package com.xz.wallflip.ui.welcome
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.xz.wallflip.BuildConfig
+import com.xz.wallflip.data.preferences.AppPreferences
+import com.xz.wallflip.data.repository.RuleRepository
+import com.xz.wallflip.domain.wallpaper.CacheBackfillProgress
+import com.xz.wallflip.domain.wallpaper.WallpaperRenderCacheBackfiller
+import com.xz.wallflip.navigation.Screen
+import com.xz.wallflip.navigation.path.NavPath
+import com.xz.wallflip.navigation.transition.NavTransitionType
+import com.xz.wallflip.navigation.ui.NavSharedElement
+import com.xz.wallflip.ui.components.BlurredTopBar
+import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
+import com.xz.wallflip.update.CheckResult
+import com.xz.wallflip.update.UpdateDialog
+import com.xz.wallflip.update.UpdateInfo
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.extended.Photos
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private const val WELCOME_UPDATE_DONE_BUTTON_KEY = "welcome_update_done_button"
+
+@Composable
+fun WelcomeUpdateScreen(
+    nav: NavPath<Screen>,
+    onCheckUpdate: (suspend () -> CheckResult)? = null,
+) {
+    val backdrop = rememberTopBarBlurBackdrop()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    var checkState by remember { mutableStateOf<CheckState>(CheckState.Idle) }
+    val isDark = isSystemInDarkTheme()
+    val logoRes = if (isDark) {
+        com.xz.wallflip.R.drawable.logo_shense
+    } else {
+        com.xz.wallflip.R.drawable.logo_qianse
+    }
+    val updateSections = remember {
+        listOf(
+            UpdateSection(
+                title = "缓存层",
+                content = listOf(
+                    "缓存预览现在会优先使用已经渲染好的图片。",
+                    "旧版本保存的本地壁纸会在这里补齐模糊缓存。",
+                )
+            ),
+            UpdateSection(
+                title = "编辑页",
+                content = listOf(
+                    "编辑页和首页卡片都会复用同一套缓存结果。",
+                )
+            ),
+            UpdateSection(
+                title = "完成后",
+                content = listOf(
+                    "更新完毕后可以直接进入首页。",
+                )
+            )
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            BlurredTopBar(backdrop = backdrop) {
+                TopAppBar(
+                    title = "",
+                    largeTitle = "",
+                    color = Color.Transparent,
+                    navigationIcon = {
+                        IconButton(onClick = { nav.pop() }) {
+                            Icon(MiuixIcons.Back, contentDescription = "返回")
+                        }
+                    },
+                    bottomContent = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 26.dp)
+                                .padding(top = 0.dp, bottom = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Image(
+                                painter = painterResource(id = logoRes),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxWidth(0.5f),
+                                contentScale = ContentScale.Fit,
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(40.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.35f))
+                            )
+                        }
+                    },
+                )
+            }
+        },
+    ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MiuixTheme.colorScheme.background)
+                .layerBackdrop(backdrop),
+        ) {
+            updateInfo?.let { info ->
+                UpdateDialog(info = info, onDismiss = { updateInfo = null })
+            }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues),
+                contentPadding = PaddingValues(
+                    top = 12.dp,
+                    bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 128.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                items(updateSections) { section ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 26.dp),
+                    ) {
+                        Text(
+                            text = section.title,
+                            style = MiuixTheme.textStyles.title4,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            section.content.forEach { line ->
+                                Text(
+                                    text = line,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(MiuixTheme.colorScheme.background)
+                    .padding(horizontal = 26.dp)
+                    .padding(
+                        top = 12.dp,
+                        bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        if (onCheckUpdate != null && checkState != CheckState.Checking) {
+                            if (checkState == CheckState.Found && updateInfo == null) {
+                                // 对话框被关闭后重新触发检查
+                                checkState = CheckState.Idle
+                            }
+                            scope.launch {
+                                checkState = CheckState.Checking
+                                when (val result = onCheckUpdate()) {
+                                    is CheckResult.HasUpdate -> {
+                                        updateInfo = result.info
+                                        checkState = CheckState.Found
+                                    }
+                                    CheckResult.UpToDate -> {
+                                        checkState = CheckState.Idle
+                                        android.widget.Toast.makeText(context, "已是最新版本", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                    CheckResult.Failed -> {
+                                        checkState = CheckState.Idle
+                                        android.widget.Toast.makeText(context, "检查失败，请稍后重试", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        } else if (checkState == CheckState.Found && updateInfo != null) {
+                            // 再次点击"发现新版本"重新弹出对话框（updateInfo 已有值，对话框会显示）
+                        } else if (onCheckUpdate == null) {
+                            nav.push(
+                                item = Screen.WelcomeUpdateDone,
+                                type = NavTransitionType.SwipeRight,
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    minHeight = 52.dp,
+                    enabled = checkState != CheckState.Checking,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text(
+                        when {
+                            onCheckUpdate == null -> "继续"
+                            checkState == CheckState.Checking -> "正在检查更新"
+                            checkState == CheckState.Found -> "发现新版本"
+                            else -> "检查更新"
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WelcomeUpdateDoneScreen(
+    nav: NavPath<Screen>,
+    repository: RuleRepository,
+) {
+    val context = LocalContext.current
+    val prefs = remember { AppPreferences(context) }
+    val backdrop = rememberTopBarBlurBackdrop()
+    val scope = rememberCoroutineScope()
+    val backfiller = remember(context, repository) {
+        WallpaperRenderCacheBackfiller(context.applicationContext, repository)
+    }
+
+    var stage by remember { mutableStateOf(CacheUpdateStage.Ready) }
+    var progress by remember { mutableStateOf(CacheBackfillProgress()) }
+
+    fun enterHome() {
+        prefs.isFirstLaunch = false
+        prefs.lastSeenVersionCode = BuildConfig.VERSION_CODE
+        nav.pushAndClearHistory(
+            item = Screen.Home(),
+            type = NavTransitionType.Zoom,
+            sharedKey = WELCOME_UPDATE_DONE_BUTTON_KEY,
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            BlurredTopBar(backdrop = backdrop) {
+                TopAppBar(
+                    title = "",
+                    largeTitle = "",
+                    color = Color.Transparent,
+                    navigationIcon = {
+                        IconButton(onClick = { nav.pop() }) {
+                            Icon(MiuixIcons.Back, contentDescription = "返回")
+                        }
+                    },
+                    bottomContent = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 26.dp)
+                                .padding(top = 0.dp, bottom = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Photos,
+                                contentDescription = null,
+                                modifier = Modifier.size(56.dp),
+                                tint = MiuixTheme.colorScheme.primary,
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "图片缓存更新",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(40.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.35f))
+                            )
+                        }
+                    },
+                )
+            }
+        },
+    ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MiuixTheme.colorScheme.background)
+                .layerBackdrop(backdrop),
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues),
+                contentPadding = PaddingValues(
+                    top = 12.dp,
+                    bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 128.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 26.dp),
+                    ) {
+                        Text(
+                            text = "缓存状态",
+                            style = MiuixTheme.textStyles.title4,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AnimatedContent(targetState = stage, label = "cacheUpdateStage") { currentStage ->
+                                Text(
+                                    text = when (currentStage) {
+                                        CacheUpdateStage.Ready -> "点击开始更新图片缓存"
+                                        CacheUpdateStage.Updating -> progressText(progress)
+                                        CacheUpdateStage.Completed -> "更新完毕"
+                                    },
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+
+                            if (stage == CacheUpdateStage.Updating && !progress.currentRuleName.isNullOrBlank()) {
+                                Text(
+                                    text = progress.currentRuleName.orEmpty(),
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(MiuixTheme.colorScheme.background)
+                    .padding(horizontal = 26.dp)
+                    .padding(
+                        top = 12.dp,
+                        bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NavSharedElement(
+                    key = WELCOME_UPDATE_DONE_BUTTON_KEY,
+                    cornerRadius = 24.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Button(
+                        onClick = {
+                            when (stage) {
+                                CacheUpdateStage.Ready -> {
+                                    stage = CacheUpdateStage.Updating
+                                    scope.launch {
+                                        runCatching {
+                                            backfiller.backfillMissingBlurCaches { updateProgress ->
+                                                progress = updateProgress
+                                            }
+                                        }
+                                        stage = CacheUpdateStage.Completed
+                                    }
+                                }
+                                CacheUpdateStage.Completed -> enterHome()
+                                CacheUpdateStage.Updating -> Unit
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        minHeight = 52.dp,
+                        enabled = stage != CacheUpdateStage.Updating,
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) {
+                        Text(
+                            text = when (stage) {
+                                CacheUpdateStage.Ready -> "开始更新"
+                                CacheUpdateStage.Updating -> "更新中"
+                                CacheUpdateStage.Completed -> "进入首页"
+                            },
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
