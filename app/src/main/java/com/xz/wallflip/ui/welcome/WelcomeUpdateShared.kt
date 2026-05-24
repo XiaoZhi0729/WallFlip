@@ -11,10 +11,13 @@ internal enum class CacheUpdateStage {
 internal enum class CheckState {
     Idle,
     Checking,
-    Found
+    ReadyToDownload,
+    Downloading,
+    DownloadPaused,
+    DownloadFailed
 }
 
-internal data class UpdateSection(
+data class UpdateSection(
     val title: String,
     val content: List<String>
 )

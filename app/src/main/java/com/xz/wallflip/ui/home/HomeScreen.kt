@@ -1120,7 +1120,18 @@ fun HomeScreen(
                 }
 
                 updateInfo?.let { info ->
-                    com.xz.wallflip.update.UpdateDialog(info = info, onDismiss = { updateInfo = null })
+                    com.xz.wallflip.update.UpdateDialog(
+                        info = info,
+                        onDismiss = { updateInfo = null },
+                        onStartDownload = {
+                            com.xz.wallflip.update.pendingUpdateForNavigation = info
+                            updateInfo = null
+                            nav.push(
+                                item = com.xz.wallflip.navigation.Screen.Changelog,
+                                type = NavTransitionType.SwipeRight,
+                            )
+                        }
+                    )
                 }
 
                 if (deleteDialogMounted) {
@@ -1498,7 +1509,7 @@ private fun LiveWallpaperGuideCard(
             Text(
                 text = "需要将 WallFlip 设置为系统动态壁纸才能实现自动切换功能。",
                 style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                color = MiuixTheme.colorScheme.onSurfaceVariantActions
             )
             Row(
                 horizontalArrangement = Arrangement.End,
@@ -1542,7 +1553,7 @@ private fun EmptyState(modifier: Modifier = Modifier) {
             )
             Text(
                 text = "点击右下角按钮添加第一条规则",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                color = MiuixTheme.colorScheme.onSurfaceVariantActions
             )
         }
     }
@@ -1600,7 +1611,7 @@ fun RuleCard(
                     Text(
                         text = getTriggerDescription(rule.trigger),
                         style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
@@ -1682,7 +1693,7 @@ fun StatusPill(enabled: Boolean) {
     val textColor = if (enabled) {
         MiuixTheme.colorScheme.primary
     } else {
-        MiuixTheme.colorScheme.onSurfaceVariantSummary
+        MiuixTheme.colorScheme.onSurfaceVariantActions
     }
 
     Box(

@@ -35,8 +35,8 @@ android {
         applicationId = "com.xz.wallflip"
         minSdk = 33
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.4.0-beta"
+        versionCode = 5
+        versionName = "0.4.1-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += setOf("zh", "zh-rCN", "en")
@@ -106,6 +106,9 @@ dependencies {
     // Coil
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+
+    // OkHttp (显式依赖，用于 APK 下载)
+    implementation(libs.okhttp)
 
     // MIUIX modules (通过复合构建引入)
     implementation(libs.miuix.core)

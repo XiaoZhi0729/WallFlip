@@ -14,6 +14,7 @@ coil = "3.1.0"
 navigationCompose = "2.9.0"
 ksp = "2.0.21-1.0.28"
 miuix = "1.0.0-alpha01"
+okhttp = "4.12.0"
 gson = "2.11.0"
 kotlinxSerialization = "1.7.3"
 navigation3 = "1.1.0"
@@ -66,6 +67,9 @@ miuix-blur = { group = "top.yukonga.miuix.kmp", name = "miuix-blur", version.ref
 miuix-icons = { group = "top.yukonga.miuix.kmp", name = "miuix-icons", version.ref = "miuix" }
 miuix-shapes = { group = "top.yukonga.miuix.kmp", name = "miuix-shapes", version.ref = "miuix" }
 miuix-navigation3-ui = { group = "top.yukonga.miuix.kmp", name = "miuix-navigation3-ui", version.ref = "miuix" }
+
+# OkHttp (显式依赖，用于下载 APK)
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

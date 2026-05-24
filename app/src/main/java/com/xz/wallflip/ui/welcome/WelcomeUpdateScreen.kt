@@ -1,8 +1,14 @@
 package com.xz.wallflip.ui.welcome
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,14 +25,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import top.yukonga.miuix.kmp.theme.miuixShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -45,8 +56,11 @@ import com.xz.wallflip.navigation.ui.NavSharedElement
 import com.xz.wallflip.ui.components.BlurredTopBar
 import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
 import com.xz.wallflip.update.CheckResult
-import com.xz.wallflip.update.UpdateDialog
+import com.xz.wallflip.update.DownloadState
+import com.xz.wallflip.update.UpdateDownloader
+import com.xz.wallflip.update.pendingUpdateForNavigation
 import com.xz.wallflip.update.UpdateInfo
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -67,40 +81,84 @@ private const val WELCOME_UPDATE_DONE_BUTTON_KEY = "welcome_update_done_button"
 fun WelcomeUpdateScreen(
     nav: NavPath<Screen>,
     onCheckUpdate: (suspend () -> CheckResult)? = null,
+    changelogSections: List<UpdateSection>? = null,
+    isLoading: Boolean = false,
 ) {
     val backdrop = rememberTopBarBlurBackdrop()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    var pendingUpdateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var checkState by remember { mutableStateOf<CheckState>(CheckState.Idle) }
+    var downloadProgress by remember { mutableIntStateOf(0) }
+    var pausedProgress by remember { mutableIntStateOf(0) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
     val isDark = isSystemInDarkTheme()
     val logoRes = if (isDark) {
         com.xz.wallflip.R.drawable.logo_shense
     } else {
         com.xz.wallflip.R.drawable.logo_qianse
     }
-    val updateSections = remember {
-        listOf(
-            UpdateSection(
-                title = "缓存层",
-                content = listOf(
-                    "缓存预览现在会优先使用已经渲染好的图片。",
-                    "旧版本保存的本地壁纸会在这里补齐模糊缓存。",
-                )
-            ),
-            UpdateSection(
-                title = "编辑页",
-                content = listOf(
-                    "编辑页和首页卡片都会复用同一套缓存结果。",
-                )
-            ),
-            UpdateSection(
-                title = "完成后",
-                content = listOf(
-                    "更新完毕后可以直接进入首页。",
-                )
-            )
-        )
+    val displaySections = changelogSections ?: emptyList()
+
+    val showNewVersion = checkState == CheckState.ReadyToDownload
+            || checkState == CheckState.Downloading
+            || checkState == CheckState.DownloadPaused
+            || checkState == CheckState.DownloadFailed
+
+    val versionText = when {
+        isLoading -> "正在检查更新..."
+        showNewVersion && pendingUpdateInfo != null ->
+            "v${pendingUpdateInfo!!.versionName} (${pendingUpdateInfo!!.versionCode})"
+        else -> "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+    }
+
+    val buttonText = when {
+        onCheckUpdate == null -> "继续"
+        checkState == CheckState.Checking -> "正在检查更新"
+        checkState == CheckState.ReadyToDownload -> "下载新版本"
+        checkState == CheckState.DownloadPaused -> "继续下载"
+        checkState == CheckState.DownloadFailed -> "重试"
+        else -> "检查更新"
+    }
+
+    fun startDownload() {
+        val info = pendingUpdateInfo ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (!context.packageManager.canRequestPackageInstalls()) {
+                val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                }
+                context.startActivity(intent)
+                return
+            }
+        }
+        checkState = CheckState.Downloading
+        downloadJob = scope.launch {
+            UpdateDownloader.downloadApk(context, info.downloadUrl).collect { state ->
+                when (state) {
+                    is DownloadState.Progress -> {
+                        downloadProgress = if (state.percent >= 0) state.percent else 0
+                    }
+                    is DownloadState.Completed -> {
+                        UpdateDownloader.installApk(context, state.file)
+                        checkState = CheckState.Idle
+                    }
+                    is DownloadState.Failed -> {
+                        checkState = CheckState.DownloadFailed
+                        android.widget.Toast.makeText(context, "下载失败: ${state.message}", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    else -> {}
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        pendingUpdateForNavigation?.let { info ->
+            pendingUpdateForNavigation = null
+            pendingUpdateInfo = info
+            checkState = CheckState.ReadyToDownload
+        }
     }
 
     Scaffold(
@@ -131,18 +189,20 @@ fun WelcomeUpdateScreen(
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                text = versionText,
                                 style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                                 textAlign = TextAlign.Center,
                             )
-                            Spacer(modifier = Modifier.height(40.dp))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.35f))
-                            )
+                            if (!isLoading) {
+                                Spacer(modifier = Modifier.height(100.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                )
+                            }
                         }
                     },
                 )
@@ -155,107 +215,160 @@ fun WelcomeUpdateScreen(
                 .background(MiuixTheme.colorScheme.background)
                 .layerBackdrop(backdrop),
         ) {
-            updateInfo?.let { info ->
-                UpdateDialog(info = info, onDismiss = { updateInfo = null })
-            }
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues),
-                contentPadding = PaddingValues(
-                    top = 12.dp,
-                    bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 128.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                items(updateSections) { section ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 26.dp),
-                    ) {
-                        Text(
-                            text = section.title,
-                            style = MiuixTheme.textStyles.title4,
-                            color = MiuixTheme.colorScheme.onSurface,
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
+            if (!isLoading) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddingValues),
+                    contentPadding = PaddingValues(
+                        top = 12.dp,
+                        bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 128.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    items(displaySections) { section ->
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 26.dp),
                         ) {
-                            section.content.forEach { line ->
-                                Text(
-                                    text = line,
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
+                            Text(
+                                text = section.title,
+                                style = MiuixTheme.textStyles.title4,
+                                color = MiuixTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.height(20.dp))
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                section.content.forEach { line ->
+                                    Text(
+                                        text = line,
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(MiuixTheme.colorScheme.background)
-                    .padding(horizontal = 26.dp)
-                    .padding(
-                        top = 12.dp,
-                        bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = {
-                        if (onCheckUpdate != null && checkState != CheckState.Checking) {
-                            if (checkState == CheckState.Found && updateInfo == null) {
-                                // 对话框被关闭后重新触发检查
-                                checkState = CheckState.Idle
-                            }
-                            scope.launch {
-                                checkState = CheckState.Checking
-                                when (val result = onCheckUpdate()) {
-                                    is CheckResult.HasUpdate -> {
-                                        updateInfo = result.info
-                                        checkState = CheckState.Found
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(MiuixTheme.colorScheme.background)
+                        .padding(horizontal = 26.dp)
+                        .padding(
+                            top = 12.dp,
+                            bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (checkState == CheckState.Downloading || checkState == CheckState.DownloadPaused) {
+                        DownloadProgressButton(
+                            progress = if (checkState == CheckState.DownloadPaused) pausedProgress else downloadProgress,
+                            isPaused = checkState == CheckState.DownloadPaused,
+                            onClick = {
+                                if (checkState == CheckState.DownloadPaused) {
+                                    startDownload()
+                                } else {
+                                    downloadJob?.cancel()
+                                    pausedProgress = downloadProgress
+                                    checkState = CheckState.DownloadPaused
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Button(
+                            onClick = {
+                                when {
+                                    onCheckUpdate == null -> {
+                                        nav.push(
+                                            item = Screen.WelcomeUpdateDone,
+                                            type = NavTransitionType.SwipeRight,
+                                        )
                                     }
-                                    CheckResult.UpToDate -> {
-                                        checkState = CheckState.Idle
-                                        android.widget.Toast.makeText(context, "已是最新版本", android.widget.Toast.LENGTH_SHORT).show()
+                                    checkState == CheckState.Checking -> {
+                                        // 正在检查中，不做任何事
                                     }
-                                    CheckResult.Failed -> {
-                                        checkState = CheckState.Idle
-                                        android.widget.Toast.makeText(context, "检查失败，请稍后重试", android.widget.Toast.LENGTH_SHORT).show()
+                                    checkState == CheckState.ReadyToDownload
+                                        || checkState == CheckState.DownloadPaused
+                                        || checkState == CheckState.DownloadFailed -> {
+                                        startDownload()
+                                    }
+                                    else -> {
+                                        checkState = CheckState.Checking
+                                        scope.launch {
+                                            when (val result = onCheckUpdate!!()) {
+                                                is CheckResult.HasUpdate -> {
+                                                    pendingUpdateInfo = result.info
+                                                    checkState = CheckState.ReadyToDownload
+                                                }
+                                                CheckResult.UpToDate -> {
+                                                    checkState = CheckState.Idle
+                                                    android.widget.Toast.makeText(context, "已是最新版本", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                                CheckResult.Failed -> {
+                                                    checkState = CheckState.Idle
+                                                    android.widget.Toast.makeText(context, "检查失败，请稍后重试", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                            }
-                        } else if (checkState == CheckState.Found && updateInfo != null) {
-                            // 再次点击"发现新版本"重新弹出对话框（updateInfo 已有值，对话框会显示）
-                        } else if (onCheckUpdate == null) {
-                            nav.push(
-                                item = Screen.WelcomeUpdateDone,
-                                type = NavTransitionType.SwipeRight,
-                            )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            minHeight = 52.dp,
+                            enabled = checkState != CheckState.Checking,
+                            colors = ButtonDefaults.buttonColorsPrimary(),
+                        ) {
+                            Text(buttonText)
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    minHeight = 52.dp,
-                    enabled = checkState != CheckState.Checking,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) {
-                    Text(
-                        when {
-                            onCheckUpdate == null -> "继续"
-                            checkState == CheckState.Checking -> "正在检查更新"
-                            checkState == CheckState.Found -> "发现新版本"
-                            else -> "检查更新"
-                        }
-                    )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadProgressButton(
+    progress: Int,
+    isPaused: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = progress.coerceIn(0, 100)
+    val shape = miuixShape(16.dp)
+    val primaryColor = MiuixTheme.colorScheme.primary
+    val trackColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.2f)
+
+    Box(
+        modifier = modifier
+            .height(52.dp)
+            .clip(shape)
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+                onClick = onClick
+            )
+            .background(trackColor)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(clamped / 100f)
+                .fillMaxHeight()
+                .background(primaryColor)
+        )
+        Text(
+            text = if (isPaused) "已暂停 $clamped%" else "已下载 $clamped%",
+            modifier = Modifier.align(Alignment.Center),
+            color = Color.White,
+            style = MiuixTheme.textStyles.body1,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 
@@ -315,7 +428,7 @@ fun WelcomeUpdateDoneScreen(
                             Text(
                                 text = "图片缓存更新",
                                 style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                                 textAlign = TextAlign.Center,
                             )
                             Spacer(modifier = Modifier.height(40.dp))
@@ -370,7 +483,7 @@ fun WelcomeUpdateDoneScreen(
                                         CacheUpdateStage.Completed -> "更新完毕"
                                     },
                                     style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                                 )
                             }
 
@@ -378,7 +491,7 @@ fun WelcomeUpdateDoneScreen(
                                 Text(
                                     text = progress.currentRuleName.orEmpty(),
                                     style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                                 )
                             }
                         }

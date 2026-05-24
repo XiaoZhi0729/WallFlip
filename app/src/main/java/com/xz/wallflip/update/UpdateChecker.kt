@@ -1,5 +1,6 @@
 package com.xz.wallflip.update
 
+import com.xz.wallflip.ui.welcome.UpdateSection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -20,9 +21,11 @@ sealed class CheckResult {
     data object Failed : CheckResult()
 }
 
+var pendingUpdateForNavigation: UpdateInfo? = null
+
 object UpdateChecker {
     private const val VERSION_JSON_URL =
-        "https://raw.githubusercontent.com/XiaoZhi0729/XiaoZhi0729.github.io/main/version.json"
+        "https://wallflip-update-1320834207.cos.ap-beijing.myqcloud.com/version.json"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -47,5 +50,21 @@ object UpdateChecker {
                 CheckResult.UpToDate
             }
         }.getOrElse { CheckResult.Failed }
+    }
+
+    suspend fun fetchChangelogSections(): List<UpdateSection>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val response = client.newCall(Request.Builder().url(VERSION_JSON_URL).build()).execute()
+            val json = JSONObject(response.body!!.string())
+            val sectionsArray = json.optJSONArray("changelogSections") ?: return@withContext null
+            (0 until sectionsArray.length()).map { i ->
+                val section = sectionsArray.getJSONObject(i)
+                val contentArray = section.getJSONArray("content")
+                UpdateSection(
+                    title = section.getString("title"),
+                    content = (0 until contentArray.length()).map { j -> contentArray.getString(j) }
+                )
+            }
+        }.getOrNull()
     }
 }
