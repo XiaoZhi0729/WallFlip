@@ -16,8 +16,8 @@
         }
       ],
       "attributes": [],
-      "versionCode": 4,
-      "versionName": "0.4.0-beta",
+      "versionCode": 7,
+      "versionName": "0.6.0-beta",
       "outputFile": "app-armeabi-v7a-release.apk"
     },
     {
@@ -29,8 +29,8 @@
         }
       ],
       "attributes": [],
-      "versionCode": 4,
-      "versionName": "0.4.0-beta",
+      "versionCode": 7,
+      "versionName": "0.6.0-beta",
       "outputFile": "app-arm64-v8a-release.apk"
     }
   ],

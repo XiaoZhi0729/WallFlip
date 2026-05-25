@@ -59,7 +59,7 @@ class WallpaperScheduler(
 
         return when (val trigger = rule.trigger) {
             is TriggerCondition.FixedTime -> {
-                scheduleFixedTime(rule, trigger.time)
+                scheduleFixedTime(rule, trigger)
                 true
             }
             TriggerCondition.SystemThemeMode -> true
@@ -96,8 +96,15 @@ class WallpaperScheduler(
             isSunriseSunsetDaytime(rule.trigger as TriggerCondition.SunriseSunset)
         } else null
 
+        val fixedTimeDaytime: Boolean? = if (rule.trigger is TriggerCondition.FixedTime) {
+            isFixedTimeDaytime(rule.trigger as TriggerCondition.FixedTime)
+        } else null
+
         val lockWallpaper = when (rule.trigger) {
-            is TriggerCondition.FixedTime -> rule.dayLockWallpaper
+            is TriggerCondition.FixedTime -> {
+                if (fixedTimeDaytime == true) rule.dayLockWallpaper
+                else rule.nightLockWallpaper ?: rule.dayLockWallpaper
+            }
             TriggerCondition.SystemThemeMode -> {
                 if (isDark) rule.nightLockWallpaper ?: rule.dayLockWallpaper
                 else rule.dayLockWallpaper
@@ -109,7 +116,10 @@ class WallpaperScheduler(
         }
 
         val desktopWallpaper = when (rule.trigger) {
-            is TriggerCondition.FixedTime -> rule.dayDesktopWallpaper ?: rule.dayLockWallpaper
+            is TriggerCondition.FixedTime -> {
+                if (fixedTimeDaytime == true) rule.dayDesktopWallpaper ?: rule.dayLockWallpaper
+                else rule.nightDesktopWallpaper ?: rule.nightLockWallpaper ?: rule.dayDesktopWallpaper ?: rule.dayLockWallpaper
+            }
             TriggerCondition.SystemThemeMode -> {
                 if (isDark) {
                     rule.nightDesktopWallpaper
@@ -344,43 +354,34 @@ class WallpaperScheduler(
 
     // ==================== 固定时间模式 ====================
 
-    private fun scheduleFixedTime(rule: WallpaperRule, time: LocalTime) {
-        val now = LocalDateTime.now()
-        var targetDateTime = LocalDateTime.of(LocalDate.now(), time)
-
-        if (targetDateTime.isBefore(now)) {
-            targetDateTime = targetDateTime.plusDays(1)
+    private suspend fun isFixedTimeDaytime(trigger: TriggerCondition.FixedTime): Boolean {
+        val now = LocalTime.now()
+        val start = trigger.startTime
+        val end = trigger.endTime
+        return if (start <= end) {
+            !now.isBefore(start) && now.isBefore(end)
+        } else {
+            !now.isBefore(start) || now.isBefore(end)
         }
+    }
 
-        val triggerAtMillis = targetDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private fun scheduleFixedTime(rule: WallpaperRule, trigger: TriggerCondition.FixedTime) {
+        scheduleFixedAlarm(rule, trigger.startTime, WallpaperMode.DAY, getDayRequestCode(rule.id))
+        scheduleFixedAlarm(rule, trigger.endTime, WallpaperMode.NIGHT, getNightRequestCode(rule.id))
+    }
 
+    private fun scheduleFixedAlarm(rule: WallpaperRule, time: LocalTime, mode: WallpaperMode, requestCode: Int) {
         val intent = Intent(context, WallpaperReceiver::class.java).apply {
             putExtra("rule_id", rule.id)
+            putExtra("wallpaper_mode", mode.name)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,
-            getDayRequestCode(rule.id),
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (!alarmManager.canScheduleExactAlarms()) {
-                Log.w(TAG, "scheduleFixedTime: no exact alarm permission for rule ${rule.id}, using inexact")
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-                return
-            }
-        }
-
-        alarmManager.setExactAndAllowWhileIdle(
-            AlarmManager.RTC_WAKEUP,
-            triggerAtMillis,
-            pendingIntent
-        )
+        scheduleExactAlarm(time, pendingIntent, "${mode.name.lowercase()}-fixed", rule.id)
     }
 
     // ==================== 批量重调度 ====================

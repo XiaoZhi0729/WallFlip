@@ -6,8 +6,8 @@ sealed class TriggerCondition {
     // 系统深浅色模式：浅色用 dayLockWallpaper/dayDesktopWallpaper，深色用 nightLockWallpaper/nightDesktopWallpaper
     data object SystemThemeMode : TriggerCondition()
 
-    // 固定时间模式（保留用于高级用户）
-    data class FixedTime(val time: LocalTime) : TriggerCondition()
+    // 固定时间模式：手动设定起止时间，区间内为浅色，区间外为深色
+    data class FixedTime(val startTime: LocalTime, val endTime: LocalTime) : TriggerCondition()
 
     // 日出日落模式：根据当地日出日落时间自动切换浅色/深色壁纸
     data class SunriseSunset(

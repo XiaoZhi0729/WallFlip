@@ -1714,7 +1714,7 @@ fun StatusPill(enabled: Boolean) {
 
 private fun getTriggerDescription(trigger: TriggerCondition): String {
     return when (trigger) {
-        is TriggerCondition.FixedTime -> "${trigger.time} 定时"
+        is TriggerCondition.FixedTime -> "${trigger.startTime} - ${trigger.endTime} 定时"
         TriggerCondition.SystemThemeMode -> "跟随系统"
         is TriggerCondition.SunriseSunset -> {
             val (lat, lng) = if (trigger.latitude != null && trigger.longitude != null) {

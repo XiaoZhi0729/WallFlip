@@ -371,7 +371,7 @@ private fun AboutContent(
                     }
                     .textureBlur(
                         backdrop = textureState.backdrop,
-                        shape = SmoothRoundedCornerShape(16.dp),
+                        shape = SmoothRoundedCornerShape(4.dp),
                         blurRadius = 150f,
                         noiseCoefficient = textureState.noiseCoefficient,
                         colors = BlurColors(

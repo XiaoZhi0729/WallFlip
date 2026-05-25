@@ -15,7 +15,8 @@ object Converters {
             "day_night" -> TriggerCondition.SystemThemeMode
             "system_theme" -> TriggerCondition.SystemThemeMode
             "fixed_time" -> TriggerCondition.FixedTime(
-                time = LocalTime.parse(entity.triggerTime ?: "00:00")
+                startTime = LocalTime.parse(entity.triggerTime ?: "00:00"),
+                endTime = LocalTime.parse(entity.triggerEndTime ?: "18:00")
             )
             "sunrise_sunset" -> TriggerCondition.SunriseSunset(
                 sunriseOffsetMinutes = entity.sunriseOffsetMinutes,
@@ -82,10 +83,10 @@ object Converters {
     }
 
     fun ruleModelToEntity(model: WallpaperRule): RuleEntity {
-        val (triggerType, triggerTime, sunriseOffset, sunsetOffset) = when (val trigger = model.trigger) {
-            TriggerCondition.SystemThemeMode -> Tuple4("system_theme", null, 0, 0)
-            is TriggerCondition.FixedTime -> Tuple4("fixed_time", trigger.time.toString(), 0, 0)
-            is TriggerCondition.SunriseSunset -> Tuple4("sunrise_sunset", null, trigger.sunriseOffsetMinutes, trigger.sunsetOffsetMinutes)
+        val (triggerType, triggerTime, triggerEndTime, sunriseOffset, sunsetOffset) = when (val trigger = model.trigger) {
+            TriggerCondition.SystemThemeMode -> Tuple5("system_theme", null, null, 0, 0)
+            is TriggerCondition.FixedTime -> Tuple5("fixed_time", trigger.startTime.toString(), trigger.endTime.toString(), 0, 0)
+            is TriggerCondition.SunriseSunset -> Tuple5("sunrise_sunset", null, null, trigger.sunriseOffsetMinutes, trigger.sunsetOffsetMinutes)
         }
 
         val (latitude, longitude) = when (val trigger = model.trigger) {
@@ -107,6 +108,7 @@ object Converters {
             enabled = model.enabled,
             triggerType = triggerType,
             triggerTime = triggerTime,
+            triggerEndTime = triggerEndTime,
             sunriseOffsetMinutes = sunriseOffset,
             sunsetOffsetMinutes = sunsetOffset,
             dayLockWallpaperType = dayLockType!!,
@@ -213,5 +215,6 @@ object Converters {
         return "$scale,$offsetX,$offsetY,$rotationDegrees,$blurRadius,$brightness"
     }
 
+    private data class Tuple5<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
     private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 }

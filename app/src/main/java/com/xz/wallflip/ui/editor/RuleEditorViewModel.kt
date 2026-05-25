@@ -39,8 +39,11 @@ class RuleEditorViewModel(
     private val _triggerType = MutableStateFlow(TriggerType.SYSTEM_THEME)
     val triggerType: StateFlow<TriggerType> = _triggerType.asStateFlow()
 
-    private val _fixedTime = MutableStateFlow(LocalTime.of(8, 0))
-    val fixedTime: StateFlow<LocalTime> = _fixedTime.asStateFlow()
+    private val _fixedStartTime = MutableStateFlow(LocalTime.of(8, 0))
+    val fixedStartTime: StateFlow<LocalTime> = _fixedStartTime.asStateFlow()
+
+    private val _fixedEndTime = MutableStateFlow(LocalTime.of(18, 0))
+    val fixedEndTime: StateFlow<LocalTime> = _fixedEndTime.asStateFlow()
 
     // 日出日落相关状态
     private val _sunriseOffset = MutableStateFlow(0)
@@ -107,7 +110,8 @@ class RuleEditorViewModel(
                 when (val trigger = rule.trigger) {
                     is TriggerCondition.FixedTime -> {
                         _triggerType.value = TriggerType.FIXED_TIME
-                        _fixedTime.value = trigger.time
+                        _fixedStartTime.value = trigger.startTime
+                        _fixedEndTime.value = trigger.endTime
                     }
                     TriggerCondition.SystemThemeMode -> {
                         _triggerType.value = TriggerType.SYSTEM_THEME
@@ -130,7 +134,8 @@ class RuleEditorViewModel(
         _triggerType.value = type
         if (type == TriggerType.SUNRISE_SUNSET) updateTodayPreview()
     }
-    fun updateFixedTime(time: LocalTime) { _fixedTime.value = time }
+    fun updateFixedStartTime(time: LocalTime) { _fixedStartTime.value = time }
+    fun updateFixedEndTime(time: LocalTime) { _fixedEndTime.value = time }
     fun updateLockScreenChangeEnabled(enabled: Boolean) { _lockScreenChangeEnabled.value = enabled }
     fun clearSaveError() { _saveError.value = null }
 
@@ -228,7 +233,7 @@ class RuleEditorViewModel(
     fun saveRule(onSuccess: () -> Unit) {
         viewModelScope.launch {
             val trigger = when (_triggerType.value) {
-                TriggerType.FIXED_TIME -> TriggerCondition.FixedTime(_fixedTime.value)
+                TriggerType.FIXED_TIME -> TriggerCondition.FixedTime(_fixedStartTime.value, _fixedEndTime.value)
                 TriggerType.SYSTEM_THEME -> TriggerCondition.SystemThemeMode
                 TriggerType.SUNRISE_SUNSET -> TriggerCondition.SunriseSunset(
                     sunriseOffsetMinutes = _sunriseOffset.value,

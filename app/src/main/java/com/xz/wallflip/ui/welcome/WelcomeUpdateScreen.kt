@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,9 +41,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.xz.wallflip.BuildConfig
 import com.xz.wallflip.data.preferences.AppPreferences
@@ -67,6 +69,7 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
@@ -96,6 +99,7 @@ fun WelcomeUpdateScreen(
     isLoading: Boolean = false,
 ) {
     val backdrop = rememberTopBarBlurBackdrop()
+    val scrollBehavior = MiuixScrollBehavior()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var pendingUpdateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -176,8 +180,9 @@ fun WelcomeUpdateScreen(
         topBar = {
             BlurredTopBar(backdrop = backdrop) {
                 TopAppBar(
-                    title = "",
+                    title = "软件更新",
                     largeTitle = "",
+                    scrollBehavior = scrollBehavior,
                     color = Color.Transparent,
                     navigationIcon = {
                         IconButton(onClick = { nav.pop() }) {
@@ -188,19 +193,30 @@ fun WelcomeUpdateScreen(
             }
         },
     ) { paddingValues ->
+        val layoutDirection = LocalLayoutDirection.current
+        val contentPadding = PaddingValues(
+            start = paddingValues.calculateStartPadding(layoutDirection),
+            end = paddingValues.calculateEndPadding(layoutDirection),
+            bottom = 0.dp,
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MiuixTheme.colorScheme.background)
                 .layerBackdrop(backdrop),
         ) {
-            LazyColumn(
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(contentPadding)
+            ) {
+                LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(paddingValues),
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
                     contentPadding = PaddingValues(
-                        top = 12.dp,
-                        bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 128.dp,
+                        top = paddingValues.calculateTopPadding() + 12.dp,
+                        bottom = paddingValues.calculateBottomPadding() + 128.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
@@ -302,6 +318,7 @@ fun WelcomeUpdateScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
@@ -314,7 +331,7 @@ fun WelcomeUpdateScreen(
                         .padding(horizontal = 26.dp)
                         .padding(
                             top = 12.dp,
-                            bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
+                            bottom = paddingValues.calculateBottomPadding() + 24.dp,
                         ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -434,6 +451,7 @@ fun WelcomeUpdateDoneScreen(
     val context = LocalContext.current
     val prefs = remember { AppPreferences(context) }
     val backdrop = rememberTopBarBlurBackdrop()
+    val scrollBehavior = MiuixScrollBehavior()
     val scope = rememberCoroutineScope()
     val backfiller = remember(context, repository) {
         WallpaperRenderCacheBackfiller(context.applicationContext, repository)
@@ -456,8 +474,9 @@ fun WelcomeUpdateDoneScreen(
         topBar = {
             BlurredTopBar(backdrop = backdrop) {
                 TopAppBar(
-                    title = "",
+                    title = "软件更新",
                     largeTitle = "",
+                    scrollBehavior = scrollBehavior,
                     color = Color.Transparent,
                     navigationIcon = {
                         IconButton(onClick = { nav.pop() }) {
@@ -498,55 +517,67 @@ fun WelcomeUpdateDoneScreen(
             }
         },
     ) { paddingValues ->
+        val layoutDirection = LocalLayoutDirection.current
+        val contentPadding = PaddingValues(
+            start = paddingValues.calculateStartPadding(layoutDirection),
+            end = paddingValues.calculateEndPadding(layoutDirection),
+            bottom = 0.dp,
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MiuixTheme.colorScheme.background)
                 .layerBackdrop(backdrop),
         ) {
-            LazyColumn(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues),
-                contentPadding = PaddingValues(
-                    top = 12.dp,
-                    bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 128.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                    .padding(contentPadding)
             ) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 26.dp),
-                    ) {
-                        Text(
-                            text = "缓存状态",
-                            style = MiuixTheme.textStyles.title4,
-                            color = MiuixTheme.colorScheme.onSurface,
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    contentPadding = PaddingValues(
+                        top = paddingValues.calculateTopPadding() + 12.dp,
+                        bottom = paddingValues.calculateBottomPadding() + 128.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    item {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 26.dp),
                         ) {
-                            AnimatedContent(targetState = stage, label = "cacheUpdateStage") { currentStage ->
-                                Text(
-                                    text = when (currentStage) {
-                                        CacheUpdateStage.Ready -> "点击开始更新图片缓存"
-                                        CacheUpdateStage.Updating -> progressText(progress)
-                                        CacheUpdateStage.Completed -> "更新完毕"
-                                    },
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                )
-                            }
+                            Text(
+                                text = "缓存状态",
+                                style = MiuixTheme.textStyles.title4,
+                                color = MiuixTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.height(20.dp))
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AnimatedContent(targetState = stage, label = "cacheUpdateStage") { currentStage ->
+                                    Text(
+                                        text = when (currentStage) {
+                                            CacheUpdateStage.Ready -> "点击开始更新图片缓存"
+                                            CacheUpdateStage.Updating -> progressText(progress)
+                                            CacheUpdateStage.Completed -> "更新完毕"
+                                        },
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                    )
+                                }
 
-                            if (stage == CacheUpdateStage.Updating && !progress.currentRuleName.isNullOrBlank()) {
-                                Text(
-                                    text = progress.currentRuleName.orEmpty(),
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                )
+                                if (stage == CacheUpdateStage.Updating && !progress.currentRuleName.isNullOrBlank()) {
+                                    Text(
+                                        text = progress.currentRuleName.orEmpty(),
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                    )
+                                }
                             }
                         }
                     }
@@ -561,7 +592,7 @@ fun WelcomeUpdateDoneScreen(
                     .padding(horizontal = 26.dp)
                     .padding(
                         top = 12.dp,
-                        bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
+                        bottom = paddingValues.calculateBottomPadding() + 24.dp,
                     ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {

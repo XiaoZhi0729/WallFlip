@@ -35,7 +35,7 @@ android {
         applicationId = "com.xz.wallflip"
         minSdk = 33
         targetSdk = 37
-        versionCode = 7
+        versionCode = 6
         versionName = "0.6.0-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

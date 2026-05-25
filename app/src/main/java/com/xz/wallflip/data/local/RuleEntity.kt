@@ -11,6 +11,7 @@ data class RuleEntity(
     val enabled: Boolean,
     val triggerType: String,
     val triggerTime: String?,
+    val triggerEndTime: String? = null,
     val sunriseOffsetMinutes: Int,
     val sunsetOffsetMinutes: Int,
     // 浅色·锁屏壁纸
