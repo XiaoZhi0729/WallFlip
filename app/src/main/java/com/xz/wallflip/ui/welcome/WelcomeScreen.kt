@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -169,7 +170,8 @@ private fun WelcomeIntro(
                 cornerRadius = 36.dp,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 144.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 144.dp)
                     .size(72.dp),
             ) {
                 Box(
@@ -384,10 +386,8 @@ private fun WelcomeSetup(
                     .fillMaxWidth()
                     .background(MiuixTheme.colorScheme.background)
                     .padding(horizontal = 26.dp)
-                    .padding(
-                        top = 12.dp,
-                        bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
-                    ),
+                    .navigationBarsPadding()
+                    .padding(top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(
@@ -575,7 +575,8 @@ fun WelcomeDoneScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 26.dp)
-                        .padding(bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp),
+                        .navigationBarsPadding()
+                        .padding(bottom = 24.dp),
                 ) {
                     Button(
                         onClick = { scope.launch { enterHome() } },
