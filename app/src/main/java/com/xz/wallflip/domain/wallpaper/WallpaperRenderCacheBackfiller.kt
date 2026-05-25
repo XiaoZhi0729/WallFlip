@@ -34,11 +34,17 @@ class WallpaperRenderCacheBackfiller(
         val rules = repository.getAllRulesOnce()
         val candidates = rules.flatMap { rule ->
             listOfNotNull(
-                (rule.dayWallpaper as? WallpaperSource.LocalImage)?.takeIf { it.needsCacheBackfill() }?.let {
-                    CacheCandidate(rule = rule, slot = "day", source = it)
+                (rule.dayLockWallpaper as? WallpaperSource.LocalImage)?.takeIf { it.needsCacheBackfill() }?.let {
+                    CacheCandidate(rule = rule, slot = "day_lock", source = it)
                 },
-                (rule.nightWallpaper as? WallpaperSource.LocalImage)?.takeIf { it.needsCacheBackfill() }?.let {
-                    CacheCandidate(rule = rule, slot = "night", source = it)
+                (rule.dayDesktopWallpaper as? WallpaperSource.LocalImage)?.takeIf { it.needsCacheBackfill() }?.let {
+                    CacheCandidate(rule = rule, slot = "day_desktop", source = it)
+                },
+                (rule.nightLockWallpaper as? WallpaperSource.LocalImage)?.takeIf { it.needsCacheBackfill() }?.let {
+                    CacheCandidate(rule = rule, slot = "night_lock", source = it)
+                },
+                (rule.nightDesktopWallpaper as? WallpaperSource.LocalImage)?.takeIf { it.needsCacheBackfill() }?.let {
+                    CacheCandidate(rule = rule, slot = "night_desktop", source = it)
                 }
             )
         }
@@ -64,8 +70,10 @@ class WallpaperRenderCacheBackfiller(
 
             val baseRule = updatedByRuleId[candidate.rule.id] ?: candidate.rule
             val currentSource = when (candidate.slot) {
-                "day" -> baseRule.dayWallpaper as? WallpaperSource.LocalImage
-                else -> baseRule.nightWallpaper as? WallpaperSource.LocalImage
+                "day_lock" -> baseRule.dayLockWallpaper as? WallpaperSource.LocalImage
+                "day_desktop" -> baseRule.dayDesktopWallpaper as? WallpaperSource.LocalImage
+                "night_lock" -> baseRule.nightLockWallpaper as? WallpaperSource.LocalImage
+                else -> baseRule.nightDesktopWallpaper as? WallpaperSource.LocalImage
             } ?: candidate.source
 
             runCatching {
@@ -80,10 +88,11 @@ class WallpaperRenderCacheBackfiller(
                     landscapeHeight = PreviewLandscapeHeight
                 )
             }.onSuccess { updatedSource ->
-                val updatedRule = if (candidate.slot == "day") {
-                    baseRule.copy(dayWallpaper = updatedSource)
-                } else {
-                    baseRule.copy(nightWallpaper = updatedSource)
+                val updatedRule = when (candidate.slot) {
+                    "day_lock" -> baseRule.copy(dayLockWallpaper = updatedSource)
+                    "day_desktop" -> baseRule.copy(dayDesktopWallpaper = updatedSource)
+                    "night_lock" -> baseRule.copy(nightLockWallpaper = updatedSource)
+                    else -> baseRule.copy(nightDesktopWallpaper = updatedSource)
                 }
                 updatedByRuleId[candidate.rule.id] = updatedRule
             }.onFailure { error ->

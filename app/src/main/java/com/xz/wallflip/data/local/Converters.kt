@@ -1,7 +1,6 @@
 package com.xz.wallflip.data.local
 
 import android.net.Uri
-import androidx.room.TypeConverter
 import com.xz.wallflip.data.model.TriggerCondition
 import com.xz.wallflip.data.model.WallpaperRule
 import com.xz.wallflip.data.model.WallpaperSource
@@ -18,52 +17,64 @@ object Converters {
             "fixed_time" -> TriggerCondition.FixedTime(
                 time = LocalTime.parse(entity.triggerTime ?: "00:00")
             )
+            "sunrise_sunset" -> TriggerCondition.SunriseSunset(
+                sunriseOffsetMinutes = entity.sunriseOffsetMinutes,
+                sunsetOffsetMinutes = entity.sunsetOffsetMinutes,
+                latitude = entity.latitude,
+                longitude = entity.longitude
+            )
             else -> throw IllegalArgumentException("Unknown trigger type: ${entity.triggerType}")
         }
 
-        val dayWallpaper = when (entity.dayWallpaperType) {
-            "local" -> WallpaperSource.LocalImage(
-                uri = Uri.parse(entity.dayWallpaperUri ?: ""),
-                portraitTransform = transformFromString(entity.dayWallpaperPortraitTransform),
-                landscapeTransform = transformFromString(entity.dayWallpaperLandscapeTransform),
-                renderedCachePath = entity.dayWallpaperRenderedCachePath,
-                renderedLandscapeCachePath = entity.dayWallpaperRenderedLandscapeCachePath
-            )
-            "url" -> WallpaperSource.NetworkImage(
-                url = entity.dayWallpaperUri ?: ""
-            )
-            "color" -> WallpaperSource.SolidColor(
-                color = entity.dayWallpaperColor ?: 0
-            )
-            else -> throw IllegalArgumentException("Unknown wallpaper type: ${entity.dayWallpaperType}")
-        }
+        val dayLock = parseWallpaper(
+            type = entity.dayLockWallpaperType,
+            uri = entity.dayLockWallpaperUri,
+            color = entity.dayLockWallpaperColor,
+            portraitTransform = entity.dayLockWallpaperPortraitTransform,
+            landscapeTransform = entity.dayLockWallpaperLandscapeTransform,
+            renderedCachePath = entity.dayLockWallpaperRenderedCachePath,
+            renderedLandscapeCachePath = entity.dayLockWallpaperRenderedLandscapeCachePath
+        ) ?: throw IllegalArgumentException("Day lock wallpaper type is invalid: ${entity.dayLockWallpaperType}")
 
-        val nightWallpaper = entity.nightWallpaperType?.let { type ->
-            when (type) {
-                "local" -> WallpaperSource.LocalImage(
-                    uri = Uri.parse(entity.nightWallpaperUri ?: ""),
-                    portraitTransform = transformFromString(entity.nightWallpaperPortraitTransform),
-                    landscapeTransform = transformFromString(entity.nightWallpaperLandscapeTransform),
-                    renderedCachePath = entity.nightWallpaperRenderedCachePath,
-                    renderedLandscapeCachePath = entity.nightWallpaperRenderedLandscapeCachePath
-                )
-                "url" -> WallpaperSource.NetworkImage(
-                    url = entity.nightWallpaperUri ?: ""
-                )
-                "color" -> WallpaperSource.SolidColor(
-                    color = entity.nightWallpaperColor ?: 0
-                )
-                else -> throw IllegalArgumentException("Unknown wallpaper type: $type")
-            }
-        }
+        val dayDesktop = parseWallpaper(
+            type = entity.dayDesktopWallpaperType,
+            uri = entity.dayDesktopWallpaperUri,
+            color = entity.dayDesktopWallpaperColor,
+            portraitTransform = entity.dayDesktopWallpaperPortraitTransform,
+            landscapeTransform = entity.dayDesktopWallpaperLandscapeTransform,
+            renderedCachePath = entity.dayDesktopWallpaperRenderedCachePath,
+            renderedLandscapeCachePath = entity.dayDesktopWallpaperRenderedLandscapeCachePath
+        )
+
+        val nightLock = parseWallpaper(
+            type = entity.nightLockWallpaperType,
+            uri = entity.nightLockWallpaperUri,
+            color = entity.nightLockWallpaperColor,
+            portraitTransform = entity.nightLockWallpaperPortraitTransform,
+            landscapeTransform = entity.nightLockWallpaperLandscapeTransform,
+            renderedCachePath = entity.nightLockWallpaperRenderedCachePath,
+            renderedLandscapeCachePath = entity.nightLockWallpaperRenderedLandscapeCachePath
+        )
+
+        val nightDesktop = parseWallpaper(
+            type = entity.nightDesktopWallpaperType,
+            uri = entity.nightDesktopWallpaperUri,
+            color = entity.nightDesktopWallpaperColor,
+            portraitTransform = entity.nightDesktopWallpaperPortraitTransform,
+            landscapeTransform = entity.nightDesktopWallpaperLandscapeTransform,
+            renderedCachePath = entity.nightDesktopWallpaperRenderedCachePath,
+            renderedLandscapeCachePath = entity.nightDesktopWallpaperRenderedLandscapeCachePath
+        )
 
         return WallpaperRule(
             id = entity.id,
             name = entity.name,
             enabled = entity.enabled,
             trigger = trigger,
-            dayWallpaper = dayWallpaper,
-            nightWallpaper = nightWallpaper,
+            dayLockWallpaper = dayLock,
+            dayDesktopWallpaper = dayDesktop,
+            nightLockWallpaper = nightLock,
+            nightDesktopWallpaper = nightDesktop,
             sortOrder = entity.sortOrder,
             createdAt = entity.createdAt,
             lockScreenChangeEnabled = entity.lockScreenChangeEnabled
@@ -72,29 +83,23 @@ object Converters {
 
     fun ruleModelToEntity(model: WallpaperRule): RuleEntity {
         val (triggerType, triggerTime, sunriseOffset, sunsetOffset) = when (val trigger = model.trigger) {
-            TriggerCondition.SystemThemeMode -> {
-                Tuple4("system_theme", null, 0, 0)
-            }
-            is TriggerCondition.FixedTime -> {
-                Tuple4("fixed_time", trigger.time.toString(), 0, 0)
-            }
+            TriggerCondition.SystemThemeMode -> Tuple4("system_theme", null, 0, 0)
+            is TriggerCondition.FixedTime -> Tuple4("fixed_time", trigger.time.toString(), 0, 0)
+            is TriggerCondition.SunriseSunset -> Tuple4("sunrise_sunset", null, trigger.sunriseOffsetMinutes, trigger.sunsetOffsetMinutes)
         }
 
-        val dayTransform = model.dayWallpaper as? WallpaperSource.LocalImage
-        val (dayType, dayUri, dayColor) = when (val wp = model.dayWallpaper) {
-            is WallpaperSource.LocalImage -> Triple("local", wp.uri.toString(), null)
-            is WallpaperSource.NetworkImage -> Triple("url", wp.url, null)
-            is WallpaperSource.SolidColor -> Triple("color", null, wp.color)
+        val (latitude, longitude) = when (val trigger = model.trigger) {
+            is TriggerCondition.SunriseSunset -> Pair(trigger.latitude, trigger.longitude)
+            else -> Pair(null, null)
         }
 
-        val nightTransform = model.nightWallpaper as? WallpaperSource.LocalImage
-        val (nightType, nightUri, nightColor) = model.nightWallpaper?.let { wp ->
-            when (wp) {
-                is WallpaperSource.LocalImage -> Triple("local", wp.uri.toString(), null)
-                is WallpaperSource.NetworkImage -> Triple("url", wp.url, null)
-                is WallpaperSource.SolidColor -> Triple("color", null, wp.color)
-            }
-        } ?: Triple(null, null, null)
+        val (dayLockType, dayLockUri, dayLockColor, dayLockTransform) = extractWallpaperFields(model.dayLockWallpaper)
+        val (dayDesktopType, dayDesktopUri, dayDesktopColor, dayDesktopTransform) = model.dayDesktopWallpaper?.let { extractWallpaperFields(it) }
+            ?: Tuple4(null, null, null, null)
+        val (nightLockType, nightLockUri, nightLockColor, nightLockTransform) = model.nightLockWallpaper?.let { extractWallpaperFields(it) }
+            ?: Tuple4(null, null, null, null)
+        val (nightDesktopType, nightDesktopUri, nightDesktopColor, nightDesktopTransform) = model.nightDesktopWallpaper?.let { extractWallpaperFields(it) }
+            ?: Tuple4(null, null, null, null)
 
         return RuleEntity(
             id = model.id,
@@ -104,24 +109,71 @@ object Converters {
             triggerTime = triggerTime,
             sunriseOffsetMinutes = sunriseOffset,
             sunsetOffsetMinutes = sunsetOffset,
-            dayWallpaperType = dayType,
-            dayWallpaperUri = dayUri,
-            dayWallpaperColor = dayColor,
-            dayWallpaperPortraitTransform = dayTransform?.portraitTransform?.toStorageString(),
-            dayWallpaperLandscapeTransform = dayTransform?.landscapeTransform?.toStorageString(),
-            dayWallpaperRenderedCachePath = dayTransform?.renderedCachePath,
-            dayWallpaperRenderedLandscapeCachePath = dayTransform?.renderedLandscapeCachePath,
-            nightWallpaperType = nightType,
-            nightWallpaperUri = nightUri,
-            nightWallpaperColor = nightColor,
-            nightWallpaperPortraitTransform = nightTransform?.portraitTransform?.toStorageString(),
-            nightWallpaperLandscapeTransform = nightTransform?.landscapeTransform?.toStorageString(),
-            nightWallpaperRenderedCachePath = nightTransform?.renderedCachePath,
-            nightWallpaperRenderedLandscapeCachePath = nightTransform?.renderedLandscapeCachePath,
+            dayLockWallpaperType = dayLockType!!,
+            dayLockWallpaperUri = dayLockUri!!,
+            dayLockWallpaperColor = dayLockColor,
+            dayLockWallpaperPortraitTransform = dayLockTransform?.portraitTransform?.toStorageString(),
+            dayLockWallpaperLandscapeTransform = dayLockTransform?.landscapeTransform?.toStorageString(),
+            dayLockWallpaperRenderedCachePath = dayLockTransform?.renderedCachePath,
+            dayLockWallpaperRenderedLandscapeCachePath = dayLockTransform?.renderedLandscapeCachePath,
+            dayDesktopWallpaperType = dayDesktopType,
+            dayDesktopWallpaperUri = dayDesktopUri,
+            dayDesktopWallpaperColor = dayDesktopColor,
+            dayDesktopWallpaperPortraitTransform = dayDesktopTransform?.portraitTransform?.toStorageString(),
+            dayDesktopWallpaperLandscapeTransform = dayDesktopTransform?.landscapeTransform?.toStorageString(),
+            dayDesktopWallpaperRenderedCachePath = dayDesktopTransform?.renderedCachePath,
+            dayDesktopWallpaperRenderedLandscapeCachePath = dayDesktopTransform?.renderedLandscapeCachePath,
+            nightLockWallpaperType = nightLockType,
+            nightLockWallpaperUri = nightLockUri,
+            nightLockWallpaperColor = nightLockColor,
+            nightLockWallpaperPortraitTransform = nightLockTransform?.portraitTransform?.toStorageString(),
+            nightLockWallpaperLandscapeTransform = nightLockTransform?.landscapeTransform?.toStorageString(),
+            nightLockWallpaperRenderedCachePath = nightLockTransform?.renderedCachePath,
+            nightLockWallpaperRenderedLandscapeCachePath = nightLockTransform?.renderedLandscapeCachePath,
+            nightDesktopWallpaperType = nightDesktopType,
+            nightDesktopWallpaperUri = nightDesktopUri,
+            nightDesktopWallpaperColor = nightDesktopColor,
+            nightDesktopWallpaperPortraitTransform = nightDesktopTransform?.portraitTransform?.toStorageString(),
+            nightDesktopWallpaperLandscapeTransform = nightDesktopTransform?.landscapeTransform?.toStorageString(),
+            nightDesktopWallpaperRenderedCachePath = nightDesktopTransform?.renderedCachePath,
+            nightDesktopWallpaperRenderedLandscapeCachePath = nightDesktopTransform?.renderedLandscapeCachePath,
+            latitude = latitude,
+            longitude = longitude,
             sortOrder = model.sortOrder,
             lockScreenChangeEnabled = model.lockScreenChangeEnabled,
             createdAt = model.createdAt
         )
+    }
+
+    private fun parseWallpaper(
+        type: String?,
+        uri: String?,
+        color: Int?,
+        portraitTransform: String?,
+        landscapeTransform: String?,
+        renderedCachePath: String?,
+        renderedLandscapeCachePath: String?
+    ): WallpaperSource? {
+        return when (type) {
+            "local" -> WallpaperSource.LocalImage(
+                uri = Uri.parse(uri ?: ""),
+                portraitTransform = transformFromString(portraitTransform),
+                landscapeTransform = transformFromString(landscapeTransform),
+                renderedCachePath = renderedCachePath,
+                renderedLandscapeCachePath = renderedLandscapeCachePath
+            )
+            "url" -> WallpaperSource.NetworkImage(url = uri ?: "")
+            "color" -> WallpaperSource.SolidColor(color = color ?: 0)
+            else -> null
+        }
+    }
+
+    private fun extractWallpaperFields(source: WallpaperSource): Tuple4<String?, String?, Int?, WallpaperSource.LocalImage?> {
+        return when (source) {
+            is WallpaperSource.LocalImage -> Tuple4("local", source.uri.toString(), null, source)
+            is WallpaperSource.NetworkImage -> Tuple4("url", source.url, null, null)
+            is WallpaperSource.SolidColor -> Tuple4("color", null, source.color, null)
+        }
     }
 
     fun defaultTransformString(): String = DEFAULT_TRANSFORM

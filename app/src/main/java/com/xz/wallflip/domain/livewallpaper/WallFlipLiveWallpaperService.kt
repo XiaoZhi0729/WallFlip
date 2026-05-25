@@ -1,10 +1,12 @@
 package com.xz.wallflip.domain.livewallpaper
 
+import android.app.KeyguardManager
 import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -95,9 +97,31 @@ class WallFlipLiveWallpaperService : WallpaperService() {
         private var hasDrawnSuccessfully = false
         private var renderJob: kotlinx.coroutines.Job? = null
 
+        @Volatile
+        private var isLockScreenVisible = false
+
+        @Volatile
+        private var cachedLockSource: WallpaperSource? = null
+        @Volatile
+        private var cachedDesktopSource: WallpaperSource? = null
+
         private fun startRender(providedSource: WallpaperSource? = null) {
             renderJob?.cancel()
             renderJob = scope.launch { loadAndDrawWallpaper(providedSource) }
+        }
+
+        private fun startRenderForCurrentSurface() {
+            renderJob?.cancel()
+            renderJob = scope.launch {
+                val source = if (isLockScreenVisible) {
+                    cachedLockSource
+                        ?: LiveWallpaperState.getLockWallpaper(this@WallFlipLiveWallpaperService)
+                } else {
+                    cachedDesktopSource
+                        ?: LiveWallpaperState.getDesktopWallpaper(this@WallFlipLiveWallpaperService)
+                }
+                loadAndDrawWallpaper(source)
+            }
         }
 
         private val updateReceiver = object : BroadcastReceiver() {
@@ -105,22 +129,46 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                 Log.d(TAG, "updateReceiver: Broadcast received, action=${intent.action}")
                 if (intent.action == LiveWallpaperUpdateReceiver.ACTION_WALLPAPER_UPDATED) {
                     val timestamp = intent.getLongExtra(LiveWallpaperUpdateReceiver.EXTRA_UPDATE_TIMESTAMP, 0)
-                    val sourceJson = intent.getStringExtra(LiveWallpaperUpdateReceiver.EXTRA_WALLPAPER_SOURCE_JSON)
-                    Log.d(TAG, "updateReceiver: Triggering wallpaper reload, timestamp=$timestamp, hasSourceJson=${sourceJson != null}")
+                    val desktopJson = intent.getStringExtra(LiveWallpaperUpdateReceiver.EXTRA_WALLPAPER_SOURCE_JSON)
+                    val lockJson = intent.getStringExtra(LiveWallpaperUpdateReceiver.EXTRA_LOCK_WALLPAPER_SOURCE_JSON)
+                    Log.d(TAG, "updateReceiver: timestamp=$timestamp, hasDesktop=${desktopJson != null}, hasLock=${lockJson != null}")
 
-                    val providedSource = if (sourceJson != null) {
-                        try {
-                            json.decodeFromString<WallpaperSource>(sourceJson)
-                        } catch (e: Exception) {
-                            Log.e(TAG, "updateReceiver: Failed to decode source JSON", e)
-                            null
-                        }
-                    } else {
-                        null
+                    if (desktopJson != null) {
+                        try { cachedDesktopSource = json.decodeFromString<WallpaperSource>(desktopJson) } catch (_: Exception) {}
+                    }
+                    if (lockJson != null) {
+                        try { cachedLockSource = json.decodeFromString<WallpaperSource>(lockJson) } catch (_: Exception) {}
                     }
 
-                    // Don't reset lastDrawnBitmap here to allow for cross-fade animation
-                    startRender(providedSource)
+                    startRenderForCurrentSurface()
+                }
+            }
+        }
+
+        private val screenStateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        Log.d(TAG, "screenStateReceiver: SCREEN_OFF -> lock screen")
+                        isLockScreenVisible = true
+                        startRenderForCurrentSurface()
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                        isLockScreenVisible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            km.isKeyguardLocked
+                        } else {
+                            @Suppress("DEPRECATION")
+                            km.isKeyguardLocked
+                        }
+                        Log.d(TAG, "screenStateReceiver: SCREEN_ON -> isLocked=$isLockScreenVisible")
+                        startRenderForCurrentSurface()
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        Log.d(TAG, "screenStateReceiver: USER_PRESENT -> desktop")
+                        isLockScreenVisible = false
+                        startRenderForCurrentSurface()
+                    }
                 }
             }
         }
@@ -133,45 +181,93 @@ class WallFlipLiveWallpaperService : WallpaperService() {
             super.onCreate(surfaceHolder)
             Log.d(TAG, "onCreate: Engine created, Process=${android.os.Process.myPid()}")
 
-            // 注册 BroadcastReceiver
-            val filter = LiveWallpaperUpdateReceiver.createIntentFilter()
+            // 初始化锁屏状态
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            isLockScreenVisible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                km.isKeyguardLocked
+            } else {
+                @Suppress("DEPRECATION")
+                km.isKeyguardLocked
+            }
+            Log.d(TAG, "onCreate: initial isLockScreenVisible=$isLockScreenVisible")
+
+            // 注册 wallpaper update BroadcastReceiver
+            val updateFilter = LiveWallpaperUpdateReceiver.createIntentFilter()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 this@WallFlipLiveWallpaperService.registerReceiver(
-                    updateReceiver,
-                    filter,
-                    Context.RECEIVER_NOT_EXPORTED
+                    updateReceiver, updateFilter, Context.RECEIVER_NOT_EXPORTED
                 )
             } else {
-                this@WallFlipLiveWallpaperService.registerReceiver(updateReceiver, filter)
+                this@WallFlipLiveWallpaperService.registerReceiver(updateReceiver, updateFilter)
             }
-            Log.d(TAG, "onCreate: BroadcastReceiver registered")
+
+            // 注册屏幕状态 BroadcastReceiver
+            val screenFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                this@WallFlipLiveWallpaperService.registerReceiver(
+                    screenStateReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED
+                )
+            } else {
+                this@WallFlipLiveWallpaperService.registerReceiver(screenStateReceiver, screenFilter)
+            }
+            Log.d(TAG, "onCreate: BroadcastReceivers registered")
         }
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             Log.d(TAG, "onSurfaceCreated: Surface created")
-            startRender()
+            startRenderForCurrentSurface()
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             Log.d(TAG, "onSurfaceChanged: format=$format, width=$width, height=$height")
-            startRender()
+            startRenderForCurrentSurface()
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
             Log.d(TAG, "onVisibilityChanged: visible=$visible")
             if (visible) {
-                if (isPreview || !hasDrawnSuccessfully) {
-                    Log.d(TAG, "onVisibilityChanged: First draw or preview mode, full load")
-                    startRender()
+                // 清除上一次的缓存 bitmap，确保亮屏第一帧瞬间绘制，不播放过渡动画。
+                // 熄屏时 loadAndDrawWallpaper 因 !isVisible 跳过了绘制，
+                // lastDrawnBitmap 仍残留着熄屏前的旧图（如桌面壁纸），
+                // 亮屏时新旧图不同会触发 1000ms 渐变，用户看到闪烁。
+                lastDrawnBitmap = null
+
+                // 实时查询 KeyguardManager，不依赖广播中缓存的旧值
+                // 广播投递是异步的，onVisibilityChanged 作为同步回调总是先到达，
+                // 等待广播更新 isLockScreenVisible 会导致渲染错误的壁纸（闪烁）
+                val wasLockScreen = isLockScreenVisible
+                val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                isLockScreenVisible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    km.isKeyguardLocked
+                } else {
+                    @Suppress("DEPRECATION")
+                    km.isKeyguardLocked
+                }
+                val surfaceSwitched = wasLockScreen != isLockScreenVisible
+                Log.d(TAG, "onVisibilityChanged: isLockScreenVisible=$isLockScreenVisible (was=$wasLockScreen, switched=$surfaceSwitched)")
+
+                if (isPreview || !hasDrawnSuccessfully || surfaceSwitched) {
+                    Log.d(TAG, "onVisibilityChanged: Full load (preview=$isPreview, first=${!hasDrawnSuccessfully}, switched=$surfaceSwitched)")
+                    startRenderForCurrentSurface()
                     return
                 }
 
                 renderJob?.cancel()
                 renderJob = scope.launch {
                     val currentSource = withContext(Dispatchers.IO) {
-                        LiveWallpaperState.getCurrentWallpaper(this@WallFlipLiveWallpaperService)
+                        if (isLockScreenVisible) {
+                            cachedLockSource
+                                ?: LiveWallpaperState.getLockWallpaper(this@WallFlipLiveWallpaperService)
+                        } else {
+                            cachedDesktopSource
+                                ?: LiveWallpaperState.getDesktopWallpaper(this@WallFlipLiveWallpaperService)
+                        }
                     }
 
                     if (currentSource == lastDrawnSource &&
@@ -181,7 +277,7 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                         drawCachedBitmap()
                     } else {
                         Log.d(TAG, "onVisibilityChanged: Source changed or cache invalid, full load")
-                        loadAndDrawWallpaper()
+                        loadAndDrawWallpaper(currentSource)
                     }
                 }
             }
@@ -191,15 +287,19 @@ class WallFlipLiveWallpaperService : WallpaperService() {
             Log.d(TAG, "onDestroy: Engine destroyed")
             try {
                 this@WallFlipLiveWallpaperService.unregisterReceiver(updateReceiver)
-                Log.d(TAG, "onDestroy: BroadcastReceiver unregistered")
-            } catch (e: Exception) {
-                Log.e(TAG, "onDestroy: Failed to unregister receiver", e)
-            }
+            } catch (_: Exception) {}
+            try {
+                this@WallFlipLiveWallpaperService.unregisterReceiver(screenStateReceiver)
+            } catch (_: Exception) {}
+            Log.d(TAG, "onDestroy: BroadcastReceivers unregistered")
             scope.cancel()
             WallpaperCache.clear()
             lastDrawnSource = null
             lastDrawnBitmap = null
             hasDrawnSuccessfully = false
+            isLockScreenVisible = false
+            cachedLockSource = null
+            cachedDesktopSource = null
             super.onDestroy()
         }
 
@@ -208,7 +308,11 @@ class WallFlipLiveWallpaperService : WallpaperService() {
 
             // 在 IO 线程加载图片
             val bitmap = withContext(Dispatchers.IO) {
-                val source = providedSource ?: LiveWallpaperState.getCurrentWallpaper(this@WallFlipLiveWallpaperService)
+                val source = providedSource ?: if (isLockScreenVisible) {
+                    cachedLockSource ?: LiveWallpaperState.getLockWallpaper(this@WallFlipLiveWallpaperService)
+                } else {
+                    cachedDesktopSource ?: LiveWallpaperState.getDesktopWallpaper(this@WallFlipLiveWallpaperService)
+                }
 
                 if (source == null) {
                     Log.w(TAG, "loadAndDrawWallpaper: No wallpaper source, will draw placeholder")
@@ -226,7 +330,13 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                             is WallpaperSource.SolidColor -> createSolidColorBitmap(source)
                         }
                     } catch (e: Exception) {
-                        Log.e(TAG, "loadAndDrawWallpaper: Failed to load image", e)
+                        val sourceType = source::class.simpleName
+                        val detail = when (source) {
+                            is WallpaperSource.LocalImage -> "uri=${source.uri}"
+                            is WallpaperSource.NetworkImage -> "url=${source.url}"
+                            is WallpaperSource.SolidColor -> "color=#${Integer.toHexString(source.color)}"
+                        }
+                        Log.e(TAG, "loadAndDrawWallpaper: Failed to load $sourceType ($detail): ${e::class.simpleName} - ${e.message}", e)
                         createFallbackBitmap()
                     }
                     WallpaperCache.put(source, cachedBitmap)
@@ -261,7 +371,13 @@ class WallFlipLiveWallpaperService : WallpaperService() {
 
                 if (bitmap != null) {
                     lastDrawnSource = providedSource ?: withContext(Dispatchers.IO) {
-                        LiveWallpaperState.getCurrentWallpaper(this@WallFlipLiveWallpaperService)
+                        if (isLockScreenVisible) {
+                            cachedLockSource
+                                ?: LiveWallpaperState.getLockWallpaper(this@WallFlipLiveWallpaperService)
+                        } else {
+                            cachedDesktopSource
+                                ?: LiveWallpaperState.getDesktopWallpaper(this@WallFlipLiveWallpaperService)
+                        }
                     }
                     lastDrawnBitmap = bitmap
                     hasDrawnSuccessfully = true
@@ -580,7 +696,7 @@ class WallFlipLiveWallpaperService : WallpaperService() {
             val height = 1920
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            canvas.drawColor(Color.BLACK)
+            canvas.drawColor(Color.parseColor("#1A1A1A"))
             return bitmap
         }
 

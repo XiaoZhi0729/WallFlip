@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.xz.wallflip.BuildConfig
 import com.xz.wallflip.data.preferences.AppPreferences
+import com.xz.wallflip.data.model.WallpaperMode
 import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
 import com.xz.wallflip.navigation.path.NavPath
@@ -58,6 +59,7 @@ sealed class Screen {
     data class RuleEditor(val ruleId: Long?, val sharedKey: String? = null) : Screen()
     data class WallpaperDualCropEditor(
         val ruleId: Long?,
+        val mode: WallpaperMode,
         val initialPage: Int,
         val sharedKey: String? = null
     ) : Screen()
@@ -182,14 +184,14 @@ fun WallFlipNavigation(
             is Screen.WallpaperDualCropEditor -> {
                 val viewModel = if (screen.ruleId != null) {
                     val editorViewModel = activeDraftRuleViewModel?.takeIf { it.ruleId == screen.ruleId }
-                    remember(screen.ruleId, editorViewModel) {
-                        WallpaperDualCropViewModel(repository, scheduler, screen.ruleId, editorViewModel)
+                    remember(screen.ruleId, editorViewModel, screen.mode) {
+                        WallpaperDualCropViewModel(repository, scheduler, screen.ruleId, screen.mode, editorViewModel)
                     }
                 } else {
                     val draft = activeDraftRuleViewModel
-                    remember(draft) {
+                    remember(draft, screen.mode) {
                         if (draft != null) {
-                            WallpaperDualCropViewModel(draft)
+                            WallpaperDualCropViewModel(draft, screen.mode)
                         } else {
                             null
                         }
@@ -200,7 +202,8 @@ fun WallFlipNavigation(
                     WallpaperDualCropEditor(
                         nav = navPath,
                         viewModel = viewModel,
-                        initialPage = screen.initialPage
+                        initialPage = screen.initialPage,
+                        mode = screen.mode
                     )
                 }
             }

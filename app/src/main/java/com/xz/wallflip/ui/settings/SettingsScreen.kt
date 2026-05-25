@@ -148,7 +148,7 @@ fun SettingsScreen(
                         Text(
                             text = "首次使用需要在系统设置中将壁纸设为 WallFlip Live Wallpaper。",
                             style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            color = MiuixTheme.colorScheme.onSurfaceVariantActions
                         )
                     }
                 }
@@ -211,7 +211,7 @@ fun SettingsScreen(
                         Text(
                             text = "开启以上选项并保持“后台驻留服务”通知显示，可以极大提高壁纸自动切换的稳定性。部分机型还需要在任务管理器中“锁定”应用。",
                             style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            color = MiuixTheme.colorScheme.onSurfaceVariantActions
                         )
                     }
                 }

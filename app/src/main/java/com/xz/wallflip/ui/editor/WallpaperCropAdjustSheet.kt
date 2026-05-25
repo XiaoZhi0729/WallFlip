@@ -57,7 +57,7 @@ fun WallpaperCropAdjustSheet(
 
     WindowBottomSheet(
         show = show,
-        title = "调整${if (slot == WallpaperSlot.DAY) "日间" else "夜间"}壁纸",
+        title = "调整${if (slot == WallpaperSlot.LOCK) "锁屏" else "桌面"}壁纸",
         onDismissRequest = onDismiss
     ) {
         Column(
@@ -70,7 +70,7 @@ fun WallpaperCropAdjustSheet(
             Text(
                 text = "拖动图片调整位置，双指缩放",
                 style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                color = MiuixTheme.colorScheme.onSurfaceVariantActions
             )
 
             Row(
@@ -240,7 +240,7 @@ private fun MiniPreview(
         Text(
             text = label,
             style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            color = MiuixTheme.colorScheme.onSurfaceVariantActions
         )
     }
 }

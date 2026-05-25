@@ -12,6 +12,8 @@ object LiveWallpaperState {
     private const val TAG = "LiveWallpaperState"
     const val PREFS_NAME = "wallflip_live_wallpaper_state"
     const val KEY_CURRENT_WALLPAPER_SOURCE = "current_wallpaper_source"
+    const val KEY_LOCK_WALLPAPER_SOURCE = "current_lock_wallpaper_source"
+    const val KEY_DESKTOP_WALLPAPER_SOURCE = "current_desktop_wallpaper_source"
     private const val KEY_UPDATE_TIMESTAMP = "update_timestamp"
 
     private val json = Json {
@@ -27,31 +29,31 @@ object LiveWallpaperState {
     }
 
     fun saveCurrentWallpaper(context: Context, source: WallpaperSource) {
-        val current = getCurrentWallpaper(context)
-        if (current == source) {
-            Log.d(TAG, "saveCurrentWallpaper: Source unchanged, skipping update")
-            return
-        }
+        saveWallpapers(context, source, source)
+    }
 
-        Log.d(TAG, "saveCurrentWallpaper: Saving wallpaper source: $source")
+    fun saveWallpapers(context: Context, lockSource: WallpaperSource, desktopSource: WallpaperSource) {
+        Log.d(TAG, "saveWallpapers: lock=$lockSource, desktop=$desktopSource")
         val prefs = getPrefs(context)
-        val jsonString = json.encodeToString(source)
-        Log.d(TAG, "saveCurrentWallpaper: JSON string: $jsonString")
+        val lockJson = json.encodeToString(lockSource)
+        val desktopJson = json.encodeToString(desktopSource)
         val timestamp = System.currentTimeMillis()
-        
+
         prefs.edit()
-            .putString(KEY_CURRENT_WALLPAPER_SOURCE, jsonString)
+            .putString(KEY_CURRENT_WALLPAPER_SOURCE, desktopJson)
+            .putString(KEY_LOCK_WALLPAPER_SOURCE, lockJson)
+            .putString(KEY_DESKTOP_WALLPAPER_SOURCE, desktopJson)
             .putLong(KEY_UPDATE_TIMESTAMP, timestamp)
             .apply()
 
-        // 发送广播通知
         val intent = Intent(LiveWallpaperUpdateReceiver.ACTION_WALLPAPER_UPDATED).apply {
-            putExtra(LiveWallpaperUpdateReceiver.EXTRA_WALLPAPER_SOURCE_JSON, jsonString)
+            putExtra(LiveWallpaperUpdateReceiver.EXTRA_WALLPAPER_SOURCE_JSON, desktopJson)
+            putExtra(LiveWallpaperUpdateReceiver.EXTRA_LOCK_WALLPAPER_SOURCE_JSON, lockJson)
             putExtra(LiveWallpaperUpdateReceiver.EXTRA_UPDATE_TIMESTAMP, timestamp)
             setPackage(context.packageName)
         }
         context.sendBroadcast(intent)
-        Log.d(TAG, "saveCurrentWallpaper: Broadcast sent")
+        Log.d(TAG, "saveWallpapers: Broadcast sent (lock + desktop)")
     }
 
     fun getCurrentWallpaper(context: Context): WallpaperSource? {
@@ -62,6 +64,16 @@ object LiveWallpaperState {
         } catch (e: Exception) {
             null
         }
+    }
+
+    fun getLockWallpaper(context: Context): WallpaperSource? {
+        val jsonString = getPrefs(context).getString(KEY_LOCK_WALLPAPER_SOURCE, null) ?: return null
+        return try { json.decodeFromString<WallpaperSource>(jsonString) } catch (_: Exception) { null }
+    }
+
+    fun getDesktopWallpaper(context: Context): WallpaperSource? {
+        val jsonString = getPrefs(context).getString(KEY_DESKTOP_WALLPAPER_SOURCE, null) ?: return null
+        return try { json.decodeFromString<WallpaperSource>(jsonString) } catch (_: Exception) { null }
     }
 
     fun notifyUpdate(context: Context) {

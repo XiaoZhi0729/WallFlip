@@ -8,6 +8,7 @@ import androidx.work.WorkManager
 import com.xz.wallflip.data.local.AppDatabase
 import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.scheduler.ConfigurationChangeReceiver
+import com.xz.wallflip.domain.scheduler.TimeZoneChangeReceiver
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
@@ -18,6 +19,7 @@ class WallFlipApp : Application() {
     val scheduler: WallpaperScheduler by lazy { WallpaperScheduler(this, repository) }
 
     private var configurationChangeReceiver: ConfigurationChangeReceiver? = null
+    private var timeZoneChangeReceiver: TimeZoneChangeReceiver? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -26,6 +28,7 @@ class WallFlipApp : Application() {
             WorkManager.getInstance(this).cancelUniqueWork("daily_schedule_update")
             WorkManager.getInstance(this).cancelUniqueWork("daily_schedule_update_retry")
             configurationChangeReceiver = ConfigurationChangeReceiver.register(this)
+            timeZoneChangeReceiver = TimeZoneChangeReceiver.register(this)
 
             // 重新调度所有规则，确保即使进程重启后闹钟依然有效
             MainScope().launch {
@@ -47,6 +50,7 @@ class WallFlipApp : Application() {
 
     override fun onTerminate() {
         configurationChangeReceiver?.let { ConfigurationChangeReceiver.unregister(this, it) }
+        timeZoneChangeReceiver?.let { TimeZoneChangeReceiver.unregister(this, it) }
         super.onTerminate()
     }
 }

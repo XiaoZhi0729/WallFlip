@@ -12,8 +12,13 @@ class WallpaperReceiver : BroadcastReceiver() {
         val ruleId = intent.getLongExtra("rule_id", -1)
         if (ruleId == -1L) return
 
+        val wallpaperMode = intent.getStringExtra("wallpaper_mode") ?: ""
+
         val workRequest = OneTimeWorkRequestBuilder<WallpaperWorker>()
-            .setInputData(workDataOf("rule_id" to ruleId))
+            .setInputData(workDataOf(
+                "rule_id" to ruleId,
+                "wallpaper_mode" to wallpaperMode
+            ))
             .build()
 
         WorkManager.getInstance(context).enqueue(workRequest)

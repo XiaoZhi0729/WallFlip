@@ -22,6 +22,7 @@ fun NavSharedElement(
     key: String,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 0.dp,
+    clipContent: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val sharedState = LocalSharedTransitionState.current
@@ -45,7 +46,7 @@ fun NavSharedElement(
     Box(
         modifier = modifier
             .alpha(alpha)
-            .clip(RoundedCornerShape(cornerPx))
+            .then(if (clipContent) Modifier.clip(RoundedCornerShape(cornerPx)) else Modifier)
             .onGloballyPositioned { coordinates ->
                 if (!isHidden) {
                     val position = coordinates.positionInRoot()

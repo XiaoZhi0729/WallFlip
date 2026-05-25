@@ -10,7 +10,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -75,6 +78,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.xz.wallflip.data.model.WallpaperMode
 import com.xz.wallflip.data.model.WallpaperTransform
 import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.util.ImageHelper
@@ -84,6 +88,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
@@ -91,8 +96,10 @@ import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Add
 import top.yukonga.miuix.kmp.icon.extended.Album
 import top.yukonga.miuix.kmp.icon.extended.Photos
+import top.yukonga.miuix.kmp.icon.extended.Reset
 import top.yukonga.miuix.kmp.shapes.AbsoluteSmoothUnevenRoundedCornerShape
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixCapsuleShape
@@ -100,8 +107,7 @@ import top.yukonga.miuix.kmp.window.WindowBottomSheet
 import com.xz.wallflip.ui.theme.WallFlipTheme
 import androidx.compose.ui.graphics.FilterQuality
 import coil3.request.ImageRequest
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.Spacer
 private const val MinWallpaperScale = 1f
 private const val MaxWallpaperScale = 5f
 private const val MaxScaleOvershoot = 0.5f
@@ -111,21 +117,28 @@ private const val MaxBrightness = 0.5f
 private const val TabletPortraitPreviewFrameScale = 0.95f
 private const val LandscapePreviewFrameScale = 0.8f
 private val TabletPreviewOffsetAdjustment = (-18).dp
-private val PreviewOffsetWithSheet = (-36).dp
+private val PreviewOffsetWithSheet = (-60).dp
 private val PreviewOffsetNormal = 10.dp
-private val BottomButtonDiameter = 56.dp
-private val BottomButtonIconSize = 28.dp // ✨ 修正点：已完美拆开
+private val PreviewRaiseOffset = (-20).dp
+private val BottomButtonDiameter = 53.dp
+private val BottomButtonIconSize = 26.dp
 private val BlurLevels = listOf(0f, 6f, 12f, 18f, 24f)
+private val FollowLockButtonSize = 53.dp
+private val SelectedButtonOuterSize = 59.dp
+private val SelectedBorderColor = Color(0xFF3382FF)
 
 @Composable
 fun WallpaperDualCropEditor(
     nav: NavPath<com.xz.wallflip.navigation.Screen>,
     viewModel: WallpaperDualCropViewModel,
-    initialPage: Int
+    initialPage: Int,
+    mode: WallpaperMode
 ) {
     WallFlipTheme(darkTheme = true) {
-        val dayState by viewModel.dayEditState.collectAsState()
-        val nightState by viewModel.nightEditState.collectAsState()
+        val lockState by viewModel.lockEditState.collectAsState()
+        val desktopState by viewModel.desktopEditState.collectAsState()
+        val desktopSourceMode by viewModel.desktopSourceMode.collectAsState()
+        val followLockDirty by viewModel.followLockDirty.collectAsState()
 
         val pagerState = rememberPagerState(
             initialPage = initialPage,
@@ -134,7 +147,7 @@ fun WallpaperDualCropEditor(
         val scope = rememberCoroutineScope()
 
         val currentPage = pagerState.currentPage
-        val currentState = if (currentPage == 0) dayState else nightState
+        val currentState = if (currentPage == 0) lockState else desktopState
         val hasWallpaper = currentState.uri != null
 
         val context = LocalContext.current
@@ -174,16 +187,27 @@ fun WallpaperDualCropEditor(
             0.dp
         }
         var showEffectSheet by remember { mutableStateOf(false) }
+        var showEffectSheetDelayed by remember { mutableStateOf(false) }
+
+        LaunchedEffect(showEffectSheet) {
+            if (showEffectSheet) {
+                delay(180)
+                showEffectSheetDelayed = true
+            } else {
+                showEffectSheetDelayed = false
+            }
+        }
 
         val elementAlpha by animateFloatAsState(
             targetValue = if (showEffectSheet) 0f else 1f,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
             label = "elementAlpha"
         )
         val elementScale by animateFloatAsState(
             targetValue = if (showEffectSheet) 0.95f else 1f,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessLow
+                stiffness = Spring.StiffnessVeryLow
             ),
             label = "elementScale"
         )
@@ -193,10 +217,12 @@ fun WallpaperDualCropEditor(
 
         val panelAlpha by animateFloatAsState(
             targetValue = if (showEffectSheet) 0f else 1f,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
             label = "editorControlAlpha"
         )
         val previewOffsetY by animateFloatAsState(
             targetValue = if (showEffectSheet) PreviewOffsetWithSheet.value else PreviewOffsetNormal.value,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
             label = "wallpaperPreviewOffsetY"
         )
         val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -204,11 +230,15 @@ fun WallpaperDualCropEditor(
         ) { uri ->
             uri?.let {
                 val savedUri = ImageHelper.copyImageToInternalStorage(context, it) ?: it
-                if (pagerState.currentPage == 0) {
-                    viewModel.replaceDayImage(savedUri)
-                } else {
-                    viewModel.replaceNightImage(savedUri)
-                }
+                viewModel.replaceLockImage(savedUri)
+            }
+        }
+        val independentDesktopLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.GetContent()
+        ) { uri ->
+            uri?.let {
+                val savedUri = ImageHelper.copyImageToInternalStorage(context, it) ?: it
+                viewModel.selectIndependentDesktop(savedUri)
             }
         }
 
@@ -216,7 +246,11 @@ fun WallpaperDualCropEditor(
 
         LaunchedEffect(pagerState.currentPage, hasWallpaper, isInitialized) {
             if (isInitialized && !hasWallpaper) {
-                imagePickerLauncher.launch("image/*")
+                if (pagerState.currentPage == 0) {
+                    imagePickerLauncher.launch("image/*")
+                } else {
+                    independentDesktopLauncher.launch("image/*")
+                }
             }
         }
         var topButtonTextBottomPx by remember { mutableIntStateOf(0) }
@@ -258,13 +292,13 @@ fun WallpaperDualCropEditor(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.Center)
-                    .offset(y = previewOffsetY.dp + previewOffsetAdjustment),
+                    .offset(y = previewOffsetY.dp + previewOffsetAdjustment + PreviewRaiseOffset),
                 contentPadding = PaddingValues(horizontal = 60.dp),
                 pageSpacing = 16.dp,
                 userScrollEnabled = true,
                 key = { it }
             ) { page ->
-                val pageState = if (page == 0) dayState else nightState
+                val pageState = if (page == 0) lockState else desktopState
 
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -272,6 +306,7 @@ fun WallpaperDualCropEditor(
                 ) {
                     Box(
                         modifier = Modifier
+                            .alpha(if (page == currentPage) 1f else elementAlpha)
                             .fillMaxWidth(previewFrameWidthFraction)
                             .aspectRatio(previewAspectRatio)
                             .clip(screenShape)
@@ -289,12 +324,13 @@ fun WallpaperDualCropEditor(
                             transform = pageState.transformFor(cropTarget),
                             onTransformChange = {
                                 if (page == 0) {
-                                    viewModel.updateDayTransform(cropTarget, it)
+                                    viewModel.updateLockTransform(cropTarget, it)
                                 } else {
-                                    viewModel.updateNightTransform(cropTarget, it)
+                                    viewModel.updateDesktopTransform(cropTarget, it)
                                 }
                             },
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            hintAlpha = if (page == currentPage) elementAlpha else 1f
                         )
                     }
                 }
@@ -302,7 +338,12 @@ fun WallpaperDualCropEditor(
 
             for (page in 0..1) {
                 Text(
-                    text = if (page == 0) "浅色模式" else "深色模式",
+                    text = when {
+                        mode == WallpaperMode.DAY && page == 0 -> "浅色 · 锁屏"
+                        mode == WallpaperMode.DAY && page == 1 -> "浅色 · 桌面"
+                        mode == WallpaperMode.NIGHT && page == 0 -> "深色 · 锁屏"
+                        else -> "深色 · 桌面"
+                    },
                     color = Color.White,
                     style = MiuixTheme.textStyles.title4,
                     modifier = Modifier
@@ -355,11 +396,65 @@ fun WallpaperDualCropEditor(
                     horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CompactActionButton(
-                        icon = MiuixIcons.Photos,
-                        label = "壁纸",
-                        onClick = { imagePickerLauncher.launch("image/*") }
-                    )
+                    if (page == 0) {
+                        CompactActionButton(
+                            icon = MiuixIcons.Photos,
+                            label = "壁纸",
+                            onClick = { imagePickerLauncher.launch("image/*") }
+                        )
+                    } else {
+                        FollowLockButton(
+                            lockThumbnail = lockState.uri,
+                            isSelected = desktopSourceMode == DesktopSourceMode.FollowLock,
+                            isDirty = followLockDirty,
+                            onClick = {
+                                if (followLockDirty) {
+                                    viewModel.resetDesktopToLock()
+                                } else if (desktopSourceMode != DesktopSourceMode.FollowLock) {
+                                    viewModel.switchToFollowLock()
+                                }
+                            }
+                        )
+                        IndependentDesktopButton(
+                            desktopThumbnail = when {
+                                desktopSourceMode == DesktopSourceMode.Independent -> desktopState.uri
+                                else -> viewModel.getStashedIndependentUri()
+                            },
+                            isSelected = desktopSourceMode == DesktopSourceMode.Independent,
+                            onClick = {
+                                if (desktopSourceMode == DesktopSourceMode.Independent) {
+                                    independentDesktopLauncher.launch("image/*")
+                                } else if (viewModel.hasStashedIndependent()) {
+                                    viewModel.restoreIndependent()
+                                } else {
+                                    independentDesktopLauncher.launch("image/*")
+                                }
+                            }
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.height(FollowLockButtonSize),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .height(40.dp)
+                                        .clip(miuixCapsuleShape())
+                                        .background(Color(0xFF5F5F5F))
+                                )
+                            }
+                            Spacer(
+                                modifier = Modifier.size(
+                                    width = 0.dp,
+                                    height = with(LocalDensity.current) { 12.sp.toDp() }
+                                )
+                            )
+                        }
+                    }
                     CompactActionButton(
                         icon = MiuixIcons.Album,
                         label = "效果",
@@ -403,7 +498,7 @@ fun WallpaperDualCropEditor(
         }
 
         EffectSheet(
-            show = showEffectSheet,
+            show = showEffectSheetDelayed,
             transform = currentTransform,
             onDismiss = { showEffectSheet = false },
             onBrightnessChange = { viewModel.updateBrightness(pagerState.currentPage, cropTarget, it) },
@@ -420,9 +515,25 @@ private fun EffectSheet(
     onBrightnessChange: (Float) -> Unit,
     onBlurChange: (Float) -> Unit
 ) {
+    val contentScale = remember { Animatable(1f) }
+
+    LaunchedEffect(show) {
+        if (show) {
+            contentScale.snapTo(0.97f)
+            contentScale.animateTo(
+                1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessVeryLow
+                )
+            )
+        }
+    }
+
     WindowBottomSheet(
         show = show,
         title = "效果",
+        enableWindowDim = false,
         onDismissRequest = onDismiss
     ) {
         Column(
@@ -430,6 +541,10 @@ private fun EffectSheet(
                 .fillMaxWidth()
                 .heightIn(min = 260.dp)
                 .background(MiuixTheme.colorScheme.background)
+                .graphicsLayer {
+                    scaleX = contentScale.value
+                    scaleY = contentScale.value
+                }
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
@@ -509,7 +624,7 @@ private fun EditorChip(
                 onClick = onClick,
                 role = androidx.compose.ui.semantics.Role.Button
             )
-            .padding(horizontal = 28.dp, vertical = 10.dp),
+            .padding(horizontal = 28.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -555,12 +670,194 @@ private fun CompactActionButton(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                tint = Color(0xFFFFFFFF),
                 modifier = Modifier.size(BottomButtonIconSize)
             )
         }
         Text(
             text = label,
+            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            style = MiuixTheme.textStyles.body2.copy(fontSize = 12.sp)
+        )
+    }
+}
+
+private const val ButtonClickScaleMin = 0.9f
+
+@Composable
+private fun FollowLockButton(
+    lockThumbnail: Uri?,
+    isSelected: Boolean,
+    isDirty: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) ButtonClickScaleMin else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
+    )
+    val borderAlpha by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+    )
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(SelectedButtonOuterSize)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .border(
+                    width = 2.dp,
+                    color = SelectedBorderColor.copy(alpha = borderAlpha),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(FollowLockButtonSize)
+                    .clip(CircleShape)
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFF5C6065), Color(0xFF4C4D4D))
+                        )
+                    )
+                    .clickable(
+                        onClick = onClick,
+                        interactionSource = interactionSource,
+                        indication = null
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (lockThumbnail != null) {
+                    AsyncImage(
+                        model = lockThumbnail,
+                        contentDescription = "锁屏缩略图",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                    if (isSelected && isDirty) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.4f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Reset,
+                                contentDescription = "重置",
+                                tint = Color.White,
+                                modifier = Modifier.size(BottomButtonIconSize + 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Text(
+            text = "跟随锁屏",
+            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            style = MiuixTheme.textStyles.body2.copy(fontSize = 12.sp)
+        )
+    }
+}
+
+@Composable
+private fun IndependentDesktopButton(
+    desktopThumbnail: Uri?,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) ButtonClickScaleMin else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
+    )
+    val borderAlpha by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+    )
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(SelectedButtonOuterSize)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .border(
+                    width = 2.dp,
+                    color = SelectedBorderColor.copy(alpha = borderAlpha),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(FollowLockButtonSize)
+                    .clip(CircleShape)
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFF5C6065), Color(0xFF4C4D4D))
+                        )
+                    )
+                    .clickable(
+                        onClick = onClick,
+                        interactionSource = interactionSource,
+                        indication = null
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (desktopThumbnail != null) {
+                    AsyncImage(
+                        model = desktopThumbnail,
+                        contentDescription = "桌面缩略图",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                    if (isSelected) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.4f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Add,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(BottomButtonIconSize + 4.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Icon(
+                        imageVector = MiuixIcons.Photos,
+                        contentDescription = "另选壁纸",
+                        tint = Color(0xFFFFFFFF),
+                        modifier = Modifier.size(BottomButtonIconSize)
+                    )
+                }
+            }
+        }
+        Text(
+            text = "另选壁纸",
             color = MiuixTheme.colorScheme.onSurfaceVariantActions,
             style = MiuixTheme.textStyles.body2.copy(fontSize = 12.sp)
         )
@@ -589,7 +886,8 @@ private fun TransformableWallpaperPreview(
     target: WallpaperCropTarget,
     transform: WallpaperTransform,
     onTransformChange: (WallpaperTransform) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hintAlpha: Float = 1f
 ) {
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var isGestureActive by remember { mutableStateOf(false) }
@@ -791,6 +1089,7 @@ private fun TransformableWallpaperPreview(
                     color = textColor
                 ),
                 modifier = Modifier
+                    .alpha(hintAlpha)
                     .align(Alignment.TopCenter)
                     .padding(top = 16.dp)
             )

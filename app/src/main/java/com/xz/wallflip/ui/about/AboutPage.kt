@@ -4,6 +4,7 @@ package com.xz.wallflip.ui.about
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
@@ -166,28 +167,11 @@ fun AboutPage(
             )
         }
     }
-    val topAppBarMaterialAlpha = scrollProgress.coerceIn(0f, 1f)
-    val topAppBarBlendColors = remember(currentConfigValue, topAppBarMaterialAlpha) {
-        currentConfigValue.map { entry ->
-            entry.copy(
-                color = entry.color.copy(alpha = entry.color.alpha * topAppBarMaterialAlpha),
-            )
-        }
-    }
-    val topAppBarBlurColors = remember(
-        topAppBarBlendColors,
-        textureState.brightness,
-        textureState.contrast,
-        textureState.saturation,
-        topAppBarMaterialAlpha,
-    ) {
-        BlurColors(
-            blendColors = topAppBarBlendColors,
-            brightness = textureState.brightness * topAppBarMaterialAlpha,
-            contrast = 1f + (textureState.contrast - 1f) * topAppBarMaterialAlpha,
-            saturation = 1f + (textureState.saturation - 1f) * topAppBarMaterialAlpha,
-        )
-    }
+    val titleVisible = scrollProgress >= 0.7f
+    val titleAlpha by animateFloatAsState(
+        targetValue = if (titleVisible) 1f else 0f,
+        animationSpec = tween(300),
+    )
 
     Scaffold(
         topBar = {
@@ -195,16 +179,15 @@ fun AboutPage(
                 modifier = Modifier.textureBlur(
                     backdrop = textureState.backdrop,
                     shape = miuixShape(0.dp),
-                    blurRadius = textureState.blurRadius * topAppBarMaterialAlpha,
-                    noiseCoefficient = textureState.noiseCoefficient * topAppBarMaterialAlpha,
-                    colors = topAppBarBlurColors,
+                    blurRadius = textureState.blurRadius,
+                    noiseCoefficient = textureState.noiseCoefficient,
                     downscaleFactor = 4,
                     enabled = textureState.blurEnable,
                 ),
                 title = "关于",
                 scrollBehavior = topAppBarScrollBehavior,
-                color = colorScheme.background.copy(alpha = topAppBarMaterialAlpha),
-                titleColor = colorScheme.onSurface.copy(alpha = scrollProgress),
+                color = Color.Transparent,
+                titleColor = colorScheme.onSurface.copy(alpha = titleAlpha),
                 defaultWindowInsetsPadding = false,
                 navigationIcon = {
                     BackNavigationIcon(
@@ -416,7 +399,7 @@ private fun AboutContent(
                         val size = coordinates.size
                         versionCodeY = y + size.height
                     },
-                color = colorScheme.onSurfaceVariantSummary,
+                color = colorScheme.onSurfaceVariantActions,
                 text = "v" + BuildConfig.VERSION_NAME,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
@@ -506,7 +489,7 @@ private fun AboutContent(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { onNavigateToChangelog() }
+                        .clickable(indication = null, interactionSource = null) { onNavigateToChangelog() }
                         .height(
                             logoHeightDp + 52.dp + logoPadding.calculateTopPadding() - scrollPadding.calculateTopPadding() + 230.dp,
                         )

@@ -35,8 +35,8 @@ android {
         applicationId = "com.xz.wallflip"
         minSdk = 33
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.4.1-beta"
+        versionCode = 7
+        versionName = "0.6.0-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += setOf("zh", "zh-rCN", "en")

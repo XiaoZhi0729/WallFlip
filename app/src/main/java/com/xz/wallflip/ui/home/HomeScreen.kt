@@ -1587,11 +1587,11 @@ fun RuleCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     TiledWallpaperThumbnail(
-                        source = rule.dayWallpaper,
+                        source = rule.dayLockWallpaper,
                         modifier = Modifier.weight(1f)
                     )
                     TiledWallpaperThumbnail(
-                        source = rule.nightWallpaper,
+                        source = rule.nightLockWallpaper ?: rule.dayLockWallpaper,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1716,5 +1716,25 @@ private fun getTriggerDescription(trigger: TriggerCondition): String {
     return when (trigger) {
         is TriggerCondition.FixedTime -> "${trigger.time} 定时"
         TriggerCondition.SystemThemeMode -> "跟随系统"
+        is TriggerCondition.SunriseSunset -> {
+            val (lat, lng) = if (trigger.latitude != null && trigger.longitude != null) {
+                trigger.latitude to trigger.longitude
+            } else {
+                com.xz.wallflip.domain.sunrisesunset.SunriseSunsetCalculator.getTimezoneCenterLocation(java.time.ZoneId.systemDefault())
+            }
+            val result = com.xz.wallflip.domain.sunrisesunset.SunriseSunsetCalculator.calculate(
+                date = java.time.LocalDate.now(),
+                latitude = lat,
+                longitude = lng,
+                zoneId = java.time.ZoneId.systemDefault()
+            )
+            val sr = result.sunrise?.plusMinutes(trigger.sunriseOffsetMinutes.toLong())
+            val ss = result.sunset?.plusMinutes(trigger.sunsetOffsetMinutes.toLong())
+            when {
+                sr != null && ss != null -> "日出 $sr · 日落 $ss"
+                result.sunset == null -> "极昼"
+                else -> "极夜"
+            }
+        }
     }
 }

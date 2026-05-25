@@ -13,6 +13,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.asPaddingValues
@@ -76,6 +77,16 @@ import top.yukonga.miuix.kmp.icon.extended.Photos
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val WELCOME_UPDATE_DONE_BUTTON_KEY = "welcome_update_done_button"
+
+private const val FOOTER_TITLE = "注意事项"
+
+private val FOOTER_LINES = listOf(
+    "更新过程中请保持网络连接",
+    "下载完成后将自动跳转安装，请勿关闭应用",
+    "如遇安装失败，请前往系统设置允许「安装未知应用」权限",
+    "更新不会影响已设置的壁纸规则和应用数据",
+    "问题反馈 QQ：2315965945",
+)
 
 @Composable
 fun WelcomeUpdateScreen(
@@ -173,12 +184,31 @@ fun WelcomeUpdateScreen(
                             Icon(MiuixIcons.Back, contentDescription = "返回")
                         }
                     },
-                    bottomContent = {
+                )
+            }
+        },
+    ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MiuixTheme.colorScheme.background)
+                .layerBackdrop(backdrop),
+        ) {
+            LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddingValues),
+                    contentPadding = PaddingValues(
+                        top = 12.dp,
+                        bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 128.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    item {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 26.dp)
-                                .padding(top = 0.dp, bottom = 16.dp),
+                                .padding(horizontal = 26.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Image(
@@ -204,55 +234,78 @@ fun WelcomeUpdateScreen(
                                 )
                             }
                         }
-                    },
-                )
-            }
-        },
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MiuixTheme.colorScheme.background)
-                .layerBackdrop(backdrop),
-        ) {
-            if (!isLoading) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(paddingValues),
-                    contentPadding = PaddingValues(
-                        top = 12.dp,
-                        bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 128.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    items(displaySections) { section ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 26.dp),
-                        ) {
-                            Text(
-                                text = section.title,
-                                style = MiuixTheme.textStyles.title4,
-                                color = MiuixTheme.colorScheme.onSurface,
-                            )
-                            Spacer(modifier = Modifier.height(20.dp))
+                    }
+
+                    if (!isLoading) {
+                        items(displaySections) { section ->
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 26.dp),
                             ) {
-                                section.content.forEach { line ->
-                                    Text(
-                                        text = line,
-                                        style = MiuixTheme.textStyles.body2,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                    )
+                                Text(
+                                    text = section.title,
+                                    style = MiuixTheme.textStyles.title4,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                )
+                                Spacer(modifier = Modifier.height(20.dp))
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    section.content.forEach { line ->
+                                        Text(
+                                            text = line,
+                                            style = MiuixTheme.textStyles.body2,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 26.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                )
+                                Spacer(modifier = Modifier.height(18.dp))
+                                Text(
+                                    text = FOOTER_TITLE,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                )
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    FOOTER_LINES.forEach { line ->
+                                        Row {
+                                            Text(
+                                                text = "· ",
+                                                style = MiuixTheme.textStyles.body2,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                            )
+                                            Text(
+                                                text = line,
+                                                style = MiuixTheme.textStyles.body2,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
+            if (!isLoading) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -285,6 +338,7 @@ fun WelcomeUpdateScreen(
                             onClick = {
                                 when {
                                     onCheckUpdate == null -> {
+                                        AppPreferences(context).lastSeenVersionCode = BuildConfig.VERSION_CODE
                                         nav.push(
                                             item = Screen.WelcomeUpdateDone,
                                             type = NavTransitionType.SwipeRight,

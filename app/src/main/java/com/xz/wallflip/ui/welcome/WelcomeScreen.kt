@@ -371,7 +371,7 @@ private fun WelcomeSetup(
                             .fillMaxWidth()
                             .padding(horizontal = 26.dp),
                         style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Start,
                     )
@@ -446,7 +446,7 @@ private fun PermissionSwitchRow(row: PermissionRow) {
             Text(
                 text = row.summary,
                 style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
             )
         }
         Spacer(modifier = Modifier.width(16.dp))

@@ -3,21 +3,36 @@ package com.xz.wallflip.ui.editor
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xz.wallflip.data.model.TriggerCondition
+import com.xz.wallflip.data.model.WallpaperMode
 import com.xz.wallflip.data.model.WallpaperRule
 import com.xz.wallflip.data.model.WallpaperSource
 import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
+import com.xz.wallflip.domain.sunrisesunset.SunriseSunsetRepository
+import com.xz.wallflip.util.LocationHelper
+import com.xz.wallflip.util.LocationSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
+
+data class SunriseSunsetPreview(
+    val sunrise: LocalTime?,
+    val sunset: LocalTime?,
+    val locationSource: LocationSource
+)
 
 class RuleEditorViewModel(
     private val repository: RuleRepository,
     private val scheduler: WallpaperScheduler,
     val ruleId: Long?
 ) : ViewModel() {
+    private val locationHelper = LocationHelper(scheduler.context)
+    private val sunriseSunsetRepo = SunriseSunsetRepository(scheduler.context)
+
     private val _name = MutableStateFlow("")
     val name: StateFlow<String> = _name.asStateFlow()
 
@@ -27,14 +42,41 @@ class RuleEditorViewModel(
     private val _fixedTime = MutableStateFlow(LocalTime.of(8, 0))
     val fixedTime: StateFlow<LocalTime> = _fixedTime.asStateFlow()
 
-    private val _dayWallpaper = MutableStateFlow<WallpaperSource?>(null)
-    val dayWallpaper: StateFlow<WallpaperSource?> = _dayWallpaper.asStateFlow()
+    // 日出日落相关状态
+    private val _sunriseOffset = MutableStateFlow(0)
+    val sunriseOffset: StateFlow<Int> = _sunriseOffset.asStateFlow()
 
-    private val _nightWallpaper = MutableStateFlow<WallpaperSource?>(null)
-    val nightWallpaper: StateFlow<WallpaperSource?> = _nightWallpaper.asStateFlow()
+    private val _sunsetOffset = MutableStateFlow(0)
+    val sunsetOffset: StateFlow<Int> = _sunsetOffset.asStateFlow()
 
-    private var loadedDayWallpaper: WallpaperSource? = null
-    private var loadedNightWallpaper: WallpaperSource? = null
+    private val _latitude = MutableStateFlow<Double?>(null)
+    val latitude: StateFlow<Double?> = _latitude.asStateFlow()
+
+    private val _longitude = MutableStateFlow<Double?>(null)
+    val longitude: StateFlow<Double?> = _longitude.asStateFlow()
+
+    private val _todayPreview = MutableStateFlow<SunriseSunsetPreview?>(null)
+    val todayPreview: StateFlow<SunriseSunsetPreview?> = _todayPreview.asStateFlow()
+
+    private val _locationSource = MutableStateFlow<LocationSource>(LocationSource.TIMEZONE)
+    val locationSource: StateFlow<LocationSource> = _locationSource.asStateFlow()
+
+    private val _dayLockWallpaper = MutableStateFlow<WallpaperSource?>(null)
+    val dayLockWallpaper: StateFlow<WallpaperSource?> = _dayLockWallpaper.asStateFlow()
+
+    private val _dayDesktopWallpaper = MutableStateFlow<WallpaperSource?>(null)
+    val dayDesktopWallpaper: StateFlow<WallpaperSource?> = _dayDesktopWallpaper.asStateFlow()
+
+    private val _nightLockWallpaper = MutableStateFlow<WallpaperSource?>(null)
+    val nightLockWallpaper: StateFlow<WallpaperSource?> = _nightLockWallpaper.asStateFlow()
+
+    private val _nightDesktopWallpaper = MutableStateFlow<WallpaperSource?>(null)
+    val nightDesktopWallpaper: StateFlow<WallpaperSource?> = _nightDesktopWallpaper.asStateFlow()
+
+    private var loadedDayLockWallpaper: WallpaperSource? = null
+    private var loadedDayDesktopWallpaper: WallpaperSource? = null
+    private var loadedNightLockWallpaper: WallpaperSource? = null
+    private var loadedNightDesktopWallpaper: WallpaperSource? = null
 
     private val _lockScreenChangeEnabled = MutableStateFlow(false)
     val lockScreenChangeEnabled: StateFlow<Boolean> = _lockScreenChangeEnabled.asStateFlow()
@@ -52,10 +94,14 @@ class RuleEditorViewModel(
         viewModelScope.launch {
             repository.getRuleById(id)?.let { rule ->
                 _name.value = rule.name
-                _dayWallpaper.value = rule.dayWallpaper
-                _nightWallpaper.value = rule.nightWallpaper
-                loadedDayWallpaper = rule.dayWallpaper
-                loadedNightWallpaper = rule.nightWallpaper
+                _dayLockWallpaper.value = rule.dayLockWallpaper
+                _dayDesktopWallpaper.value = rule.dayDesktopWallpaper
+                _nightLockWallpaper.value = rule.nightLockWallpaper
+                _nightDesktopWallpaper.value = rule.nightDesktopWallpaper
+                loadedDayLockWallpaper = rule.dayLockWallpaper
+                loadedDayDesktopWallpaper = rule.dayDesktopWallpaper
+                loadedNightLockWallpaper = rule.nightLockWallpaper
+                loadedNightDesktopWallpaper = rule.nightDesktopWallpaper
                 _lockScreenChangeEnabled.value = rule.lockScreenChangeEnabled
 
                 when (val trigger = rule.trigger) {
@@ -66,44 +112,109 @@ class RuleEditorViewModel(
                     TriggerCondition.SystemThemeMode -> {
                         _triggerType.value = TriggerType.SYSTEM_THEME
                     }
+                    is TriggerCondition.SunriseSunset -> {
+                        _triggerType.value = TriggerType.SUNRISE_SUNSET
+                        _sunriseOffset.value = trigger.sunriseOffsetMinutes
+                        _sunsetOffset.value = trigger.sunsetOffsetMinutes
+                        _latitude.value = trigger.latitude
+                        _longitude.value = trigger.longitude
+                        updateTodayPreview()
+                    }
                 }
             }
         }
     }
 
-    fun updateName(newName: String) {
-        _name.value = newName
-    }
-
+    fun updateName(newName: String) { _name.value = newName }
     fun updateTriggerType(type: TriggerType) {
         _triggerType.value = type
+        if (type == TriggerType.SUNRISE_SUNSET) updateTodayPreview()
+    }
+    fun updateFixedTime(time: LocalTime) { _fixedTime.value = time }
+    fun updateLockScreenChangeEnabled(enabled: Boolean) { _lockScreenChangeEnabled.value = enabled }
+    fun clearSaveError() { _saveError.value = null }
+
+    fun updateSunriseOffset(offsetMinutes: Int) {
+        _sunriseOffset.value = offsetMinutes
+        updateTodayPreview()
     }
 
-    fun updateFixedTime(time: LocalTime) {
-        _fixedTime.value = time
+    fun updateSunsetOffset(offsetMinutes: Int) {
+        _sunsetOffset.value = offsetMinutes
+        updateTodayPreview()
     }
 
-    fun updateDayWallpaper(source: WallpaperSource) {
-        _dayWallpaper.value = source
+    fun updateLocation(lat: Double?, lng: Double?) {
+        _latitude.value = lat
+        _longitude.value = lng
+        updateTodayPreview()
     }
 
-    fun updateNightWallpaper(source: WallpaperSource) {
-        _nightWallpaper.value = source
+    /**
+     * 请求获取 GPS 位置并刷新预览。
+     */
+    fun requestGpsLocation() {
+        val resolved = locationHelper.resolveLocation(null, null)
+        _latitude.value = resolved.latitude
+        _longitude.value = resolved.longitude
+        _locationSource.value = resolved.source
+        updateTodayPreview()
     }
 
-    fun syncSavedWallpapers(dayWallpaper: WallpaperSource, nightWallpaper: WallpaperSource?) {
-        _dayWallpaper.value = dayWallpaper
-        _nightWallpaper.value = nightWallpaper
-        loadedDayWallpaper = dayWallpaper
-        loadedNightWallpaper = nightWallpaper
+    /**
+     * 计算今日日出日落预览。
+     */
+    private fun updateTodayPreview() {
+        val resolved = locationHelper.resolveLocation(_latitude.value, _longitude.value)
+        viewModelScope.launch {
+            val result = sunriseSunsetRepo.getSunriseSunset(
+                date = LocalDate.now(),
+                manualLat = _latitude.value,
+                manualLng = _longitude.value,
+                zoneId = ZoneId.systemDefault()
+            )
+            _todayPreview.value = SunriseSunsetPreview(
+                sunrise = result.sunrise?.plusMinutes(_sunriseOffset.value.toLong()),
+                sunset = result.sunset?.plusMinutes(_sunsetOffset.value.toLong()),
+                locationSource = resolved.source
+            )
+            _locationSource.value = resolved.source
+        }
     }
 
-    fun updateLockScreenChangeEnabled(enabled: Boolean) {
-        _lockScreenChangeEnabled.value = enabled
+    fun updateDayLockWallpaper(source: WallpaperSource) { _dayLockWallpaper.value = source }
+    fun updateDayDesktopWallpaper(source: WallpaperSource) { _dayDesktopWallpaper.value = source }
+    fun updateNightLockWallpaper(source: WallpaperSource) { _nightLockWallpaper.value = source }
+    fun updateNightDesktopWallpaper(source: WallpaperSource) { _nightDesktopWallpaper.value = source }
+
+    fun getLockWallpaper(mode: WallpaperMode): WallpaperSource? {
+        return when (mode) {
+            WallpaperMode.DAY -> _dayLockWallpaper.value
+            WallpaperMode.NIGHT -> _nightLockWallpaper.value
+        }
     }
 
-    fun clearSaveError() {
-        _saveError.value = null
+    fun getDesktopWallpaper(mode: WallpaperMode): WallpaperSource? {
+        return when (mode) {
+            WallpaperMode.DAY -> _dayDesktopWallpaper.value
+            WallpaperMode.NIGHT -> _nightDesktopWallpaper.value
+        }
+    }
+
+    fun syncSavedWallpapers(
+        dayLock: WallpaperSource,
+        dayDesktop: WallpaperSource?,
+        nightLock: WallpaperSource?,
+        nightDesktop: WallpaperSource?
+    ) {
+        _dayLockWallpaper.value = dayLock
+        _dayDesktopWallpaper.value = dayDesktop
+        _nightLockWallpaper.value = nightLock
+        _nightDesktopWallpaper.value = nightDesktop
+        loadedDayLockWallpaper = dayLock
+        loadedDayDesktopWallpaper = dayDesktop
+        loadedNightLockWallpaper = nightLock
+        loadedNightDesktopWallpaper = nightDesktop
     }
 
     private fun resolveWallpaperForSave(
@@ -119,17 +230,18 @@ class RuleEditorViewModel(
             val trigger = when (_triggerType.value) {
                 TriggerType.FIXED_TIME -> TriggerCondition.FixedTime(_fixedTime.value)
                 TriggerType.SYSTEM_THEME -> TriggerCondition.SystemThemeMode
+                TriggerType.SUNRISE_SUNSET -> TriggerCondition.SunriseSunset(
+                    sunriseOffsetMinutes = _sunriseOffset.value,
+                    sunsetOffsetMinutes = _sunsetOffset.value,
+                    latitude = _latitude.value,
+                    longitude = _longitude.value
+                )
             }
 
             if (ruleId == null) {
-                val daySource = _dayWallpaper.value
-                val nightSource = _nightWallpaper.value
-                if (daySource == null) {
-                    _saveError.value = "请选择日间壁纸"
-                    return@launch
-                }
-                if (nightSource == null) {
-                    _saveError.value = "请选择夜间壁纸"
+                val dayLock = _dayLockWallpaper.value
+                if (dayLock == null) {
+                    _saveError.value = "请选择浅色锁屏壁纸"
                     return@launch
                 }
 
@@ -138,13 +250,14 @@ class RuleEditorViewModel(
                     name = _name.value.ifBlank { "未命名规则" },
                     enabled = false,
                     trigger = trigger,
-                    dayWallpaper = daySource,
-                    nightWallpaper = nightSource,
+                    dayLockWallpaper = dayLock,
+                    dayDesktopWallpaper = _dayDesktopWallpaper.value,
+                    nightLockWallpaper = _nightLockWallpaper.value,
+                    nightDesktopWallpaper = _nightDesktopWallpaper.value,
                     lockScreenChangeEnabled = _lockScreenChangeEnabled.value
                 )
 
                 repository.insertRule(rule)
-
                 onSuccess()
                 return@launch
             }
@@ -155,36 +268,32 @@ class RuleEditorViewModel(
                 return@launch
             }
 
-            val daySource = resolveWallpaperForSave(
-                current = _dayWallpaper.value,
-                loaded = loadedDayWallpaper,
-                latest = existingRule.dayWallpaper
-            ) ?: existingRule.dayWallpaper
-            val nightSource = resolveWallpaperForSave(
-                current = _nightWallpaper.value,
-                loaded = loadedNightWallpaper,
-                latest = existingRule.nightWallpaper
-            )
-
-            if (nightSource == null) {
-                _saveError.value = "请选择夜间壁纸"
-                return@launch
-            }
+            val dayLock = resolveWallpaperForSave(_dayLockWallpaper.value, loadedDayLockWallpaper, existingRule.dayLockWallpaper)
+                ?: existingRule.dayLockWallpaper
+            val dayDesktop = resolveWallpaperForSave(_dayDesktopWallpaper.value, loadedDayDesktopWallpaper, existingRule.dayDesktopWallpaper)
+            val nightLock = resolveWallpaperForSave(_nightLockWallpaper.value, loadedNightLockWallpaper, existingRule.nightLockWallpaper)
+            val nightDesktop = resolveWallpaperForSave(_nightDesktopWallpaper.value, loadedNightDesktopWallpaper, existingRule.nightDesktopWallpaper)
 
             val rule = existingRule.copy(
                 name = _name.value.ifBlank { "未命名规则" },
                 trigger = trigger,
-                dayWallpaper = daySource,
-                nightWallpaper = nightSource,
+                dayLockWallpaper = dayLock,
+                dayDesktopWallpaper = dayDesktop,
+                nightLockWallpaper = nightLock,
+                nightDesktopWallpaper = nightDesktop,
                 lockScreenChangeEnabled = _lockScreenChangeEnabled.value
             )
 
             repository.updateRule(rule)
 
-            _dayWallpaper.value = daySource
-            _nightWallpaper.value = nightSource
-            loadedDayWallpaper = daySource
-            loadedNightWallpaper = nightSource
+            _dayLockWallpaper.value = dayLock
+            _dayDesktopWallpaper.value = dayDesktop
+            _nightLockWallpaper.value = nightLock
+            _nightDesktopWallpaper.value = nightDesktop
+            loadedDayLockWallpaper = dayLock
+            loadedDayDesktopWallpaper = dayDesktop
+            loadedNightLockWallpaper = nightLock
+            loadedNightDesktopWallpaper = nightDesktop
 
             if (rule.enabled) {
                 scheduler.scheduleRule(rule, applyImmediately = true)
@@ -197,5 +306,6 @@ class RuleEditorViewModel(
 
 enum class TriggerType {
     SYSTEM_THEME,
-    FIXED_TIME
+    FIXED_TIME,
+    SUNRISE_SUNSET
 }

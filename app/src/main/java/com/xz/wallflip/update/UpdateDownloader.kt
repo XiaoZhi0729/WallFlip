@@ -1,12 +1,9 @@
 package com.xz.wallflip.update
 
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
-import android.widget.Toast
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -93,33 +90,12 @@ object UpdateDownloader {
     }.flowOn(Dispatchers.IO)
 
     fun installApk(context: Context, file: File) {
-        val contentValues = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, "WallFlip-update.apk")
-            put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val mediaUri = context.contentResolver.insert(
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues
-        )
-        if (mediaUri == null) {
-            Toast.makeText(context, "无法创建安装入口", Toast.LENGTH_SHORT).show()
-            return
-        }
-        try {
-            context.contentResolver.openOutputStream(mediaUri)?.use { output ->
-                file.inputStream().use { it.copyTo(output) }
-            }
-        } catch (e: Exception) {
-            Toast.makeText(context, "准备安装包失败: ${e.message}", Toast.LENGTH_SHORT).show()
-            return
-        }
-        contentValues.clear()
-        contentValues.put(MediaStore.Downloads.IS_PENDING, 0)
-        context.contentResolver.update(mediaUri, contentValues, null, null)
+        val authority = "${context.packageName}.fileprovider"
+        val apkUri = FileProvider.getUriForFile(context, authority, file)
 
         val intent = Intent(Intent.ACTION_VIEW).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            setDataAndType(mediaUri, "application/vnd.android.package-archive")
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }

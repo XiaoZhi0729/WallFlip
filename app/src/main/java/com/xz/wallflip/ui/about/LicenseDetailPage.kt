@@ -77,11 +77,11 @@ private val licenseItems = listOf(
         url = "https://github.com/coil-kt/coil",
     ),
     LicenseEntry(
-        name = "Haze",
-        description = "Compose 毛玻璃模糊效果库",
-        author = "Chris Banes",
+        name = "NavigationDemo",
+        description = "Compose Navigation3 使用示例",
+        author = "姚赞丰",
         license = "Apache-2.0",
-        url = "https://github.com/chrisbanes/haze",
+        url = "https://b23.tv/eQKEawg",
     ),
     LicenseEntry(
         name = "Gson",
@@ -183,6 +183,9 @@ fun LicenseDetailPage(
                                 ArrowPreference(
                                     title = item.name,
                                     summary = "${item.description}\n许可: ${item.license} — ${item.author}",
+                                    summaryColor = top.yukonga.miuix.kmp.basic.BasicComponentDefaults.summaryColor(
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                    ),
                                     onClick = { uriHandler.openUri(item.url) },
                                 )
                             }
@@ -194,7 +197,19 @@ fun LicenseDetailPage(
                     }
 
                     item {
-                        Box(modifier = Modifier.height(12.dp))
+                        Box(modifier = Modifier.height(6.dp))
+                    }
+
+                    item {
+                        Text(
+                            text = "在此，谨向上述所有开源项目及其全体贡献者致以最诚挚、最衷心的感谢。正是你们对技术民主化的坚定信念、持续不断的创造与毫无保留的分享，构筑了现代软件工程的基石。你们的劳动不仅降低了创新的门槛，更滋养了一个蓬勃生长的协作生态。这份恩惠，WallFlip铭感于心。",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 24.dp),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            fontSize = MiuixTheme.textStyles.body2.fontSize,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Left,
+                        )
                     }
                 }
             }

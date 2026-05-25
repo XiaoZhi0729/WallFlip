@@ -11,6 +11,7 @@ class LiveWallpaperUpdateReceiver : BroadcastReceiver() {
         private const val TAG = "LiveWallpaperUpdateRx"
         const val ACTION_WALLPAPER_UPDATED = "com.xz.wallflip.LIVE_WALLPAPER_UPDATED"
         const val EXTRA_WALLPAPER_SOURCE_JSON = "wallpaper_source_json"
+        const val EXTRA_LOCK_WALLPAPER_SOURCE_JSON = "lock_wallpaper_source_json"
         const val EXTRA_UPDATE_TIMESTAMP = "update_timestamp"
 
         fun createIntentFilter(): IntentFilter {

@@ -8,19 +8,22 @@ import android.content.res.Configuration
 import android.os.Build
 import android.util.Log
 import com.xz.wallflip.data.model.TriggerCondition
+import com.xz.wallflip.data.model.WallpaperMode
 import com.xz.wallflip.data.model.WallpaperRule
 import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.livewallpaper.LiveWallpaperState
+import com.xz.wallflip.domain.sunrisesunset.SunriseSunsetRepository
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 
 class WallpaperScheduler(
-    private val context: Context,
+    val context: Context,
     private val repository: RuleRepository
 ) {
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private val sunriseSunsetRepo = SunriseSunsetRepository(context)
 
     companion object {
         private const val TAG = "WallFlip_Scheduler"
@@ -60,6 +63,26 @@ class WallpaperScheduler(
                 true
             }
             TriggerCondition.SystemThemeMode -> true
+            is TriggerCondition.SunriseSunset -> {
+                scheduleSunriseSunset(rule, trigger)
+                true
+            }
+        }
+    }
+
+    private suspend fun isSunriseSunsetDaytime(trigger: TriggerCondition.SunriseSunset): Boolean {
+        val result = sunriseSunsetRepo.getSunriseSunset(
+            date = LocalDate.now(),
+            manualLat = trigger.latitude,
+            manualLng = trigger.longitude,
+            zoneId = ZoneId.systemDefault()
+        )
+        val now = LocalTime.now()
+        return when {
+            result.sunrise != null && result.sunset != null ->
+                !now.isBefore(result.sunrise) && now.isBefore(result.sunset)
+            result.sunset == null -> true   // 极昼：日不落，始终白天
+            else -> false                    // 极夜：日不出，始终夜晚
         }
     }
 
@@ -67,20 +90,50 @@ class WallpaperScheduler(
         rule: WallpaperRule,
         isDarkOverride: Boolean? = null
     ): Result<Unit> {
-        val wallpaper = when (rule.trigger) {
-            is TriggerCondition.FixedTime -> rule.dayWallpaper
+        val isDark = isSystemInDarkMode(isDarkOverride)
+
+        val sunriseSunsetDaytime: Boolean? = if (rule.trigger is TriggerCondition.SunriseSunset) {
+            isSunriseSunsetDaytime(rule.trigger as TriggerCondition.SunriseSunset)
+        } else null
+
+        val lockWallpaper = when (rule.trigger) {
+            is TriggerCondition.FixedTime -> rule.dayLockWallpaper
             TriggerCondition.SystemThemeMode -> {
-                if (isSystemInDarkMode(isDarkOverride)) {
-                    rule.nightWallpaper ?: rule.dayWallpaper
+                if (isDark) rule.nightLockWallpaper ?: rule.dayLockWallpaper
+                else rule.dayLockWallpaper
+            }
+            is TriggerCondition.SunriseSunset -> {
+                if (sunriseSunsetDaytime == true) rule.dayLockWallpaper
+                else rule.nightLockWallpaper ?: rule.dayLockWallpaper
+            }
+        }
+
+        val desktopWallpaper = when (rule.trigger) {
+            is TriggerCondition.FixedTime -> rule.dayDesktopWallpaper ?: rule.dayLockWallpaper
+            TriggerCondition.SystemThemeMode -> {
+                if (isDark) {
+                    rule.nightDesktopWallpaper
+                        ?: rule.nightLockWallpaper
+                        ?: rule.dayDesktopWallpaper
+                        ?: rule.dayLockWallpaper
                 } else {
-                    rule.dayWallpaper
+                    rule.dayDesktopWallpaper ?: rule.dayLockWallpaper
+                }
+            }
+            is TriggerCondition.SunriseSunset -> {
+                if (sunriseSunsetDaytime == true) {
+                    rule.dayDesktopWallpaper ?: rule.dayLockWallpaper
+                } else {
+                    rule.nightDesktopWallpaper
+                        ?: rule.nightLockWallpaper
+                        ?: rule.dayDesktopWallpaper
+                        ?: rule.dayLockWallpaper
                 }
             }
         }
 
-        Log.d(TAG, "applyRule: Saving wallpaper to LiveWallpaperState: $wallpaper")
-        LiveWallpaperState.saveCurrentWallpaper(context, wallpaper)
-        Log.d(TAG, "applyRule: LiveWallpaperState updated")
+        Log.d(TAG, "applyRule: Saving lock=$lockWallpaper, desktop=$desktopWallpaper")
+        LiveWallpaperState.saveWallpapers(context, lockWallpaper, desktopWallpaper)
         return Result.success(Unit)
     }
 
@@ -91,6 +144,7 @@ class WallpaperScheduler(
     }
 
     fun cancelRule(rule: WallpaperRule) {
+        // 取消标准闹钟（用于 FixedTime 和备用）
         val dayIntent = Intent(context, WallpaperReceiver::class.java)
         val dayPendingIntent = PendingIntent.getBroadcast(
             context,
@@ -108,7 +162,187 @@ class WallpaperScheduler(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         alarmManager.cancel(nightPendingIntent)
+
+        // 取消日出日落模式的闹钟
+        cancelSunriseSunsetAlarms(rule)
     }
+
+    // ==================== 日出日落模式 ====================
+
+    /**
+     * 取消旧闹钟后重新设定今日日出/日落闹钟。
+     *
+     * 供 [DailyRecalculateWorker] 调用，封装 cancel→set 的编排顺序。
+     * null 的 event 会被跳过（不设闹钟），之前的旧闹钟已被 cancel。
+     */
+    suspend fun rescheduleSunriseSunset(rule: WallpaperRule, trigger: TriggerCondition.SunriseSunset) {
+        cancelSunriseSunsetAlarms(rule)
+
+        val result = sunriseSunsetRepo.getSunriseSunset(
+            date = LocalDate.now(),
+            manualLat = trigger.latitude,
+            manualLng = trigger.longitude,
+            zoneId = ZoneId.systemDefault()
+        )
+
+        val adjustedSunrise = result.sunrise?.plusMinutes(trigger.sunriseOffsetMinutes.toLong())
+        val adjustedSunset = result.sunset?.plusMinutes(trigger.sunsetOffsetMinutes.toLong())
+
+        if (adjustedSunrise != null) {
+            scheduleSunriseAlarm(rule, adjustedSunrise, WallpaperMode.DAY)
+        }
+        if (adjustedSunset != null) {
+            scheduleSunsetAlarm(rule, adjustedSunset, WallpaperMode.NIGHT)
+        }
+    }
+
+    /**
+     * 调度日出日落规则：计算今天的时间，设两个闹钟，注册每日重算。
+     */
+    private suspend fun scheduleSunriseSunset(
+        rule: WallpaperRule,
+        trigger: TriggerCondition.SunriseSunset
+    ) {
+        val result = sunriseSunsetRepo.getSunriseSunset(
+            date = LocalDate.now(),
+            manualLat = trigger.latitude,
+            manualLng = trigger.longitude,
+            zoneId = ZoneId.systemDefault()
+        )
+
+        if (result.sunrise == null && result.sunset == null) {
+            Log.w(TAG, "scheduleSunriseSunset: polar condition, no alarms set")
+            return
+        }
+
+        // 应用偏移
+        val adjustedSunrise = result.sunrise?.plusMinutes(trigger.sunriseOffsetMinutes.toLong())
+        val adjustedSunset = result.sunset?.plusMinutes(trigger.sunsetOffsetMinutes.toLong())
+
+        if (adjustedSunrise != null) {
+            scheduleSunriseAlarm(rule, adjustedSunrise, WallpaperMode.DAY)
+        }
+
+        if (adjustedSunset != null) {
+            scheduleSunsetAlarm(rule, adjustedSunset, WallpaperMode.NIGHT)
+        }
+
+        // 确保全局每日重算 Worker 已注册
+        scheduleDailyRecalculation()
+    }
+
+    /**
+     * 设定日出（DAY 模式）闹钟。
+     */
+    fun scheduleSunriseAlarm(rule: WallpaperRule, time: LocalTime, mode: WallpaperMode) {
+        val requestCode = getDayRequestCode(rule.id)
+        val intent = Intent(context, WallpaperReceiver::class.java).apply {
+            putExtra("rule_id", rule.id)
+            putExtra("wallpaper_mode", mode.name)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleExactAlarm(time, pendingIntent, "sunrise", rule.id)
+    }
+
+    /**
+     * 设定日落（NIGHT 模式）闹钟。
+     */
+    fun scheduleSunsetAlarm(rule: WallpaperRule, time: LocalTime, mode: WallpaperMode) {
+        val requestCode = getNightRequestCode(rule.id)
+        val intent = Intent(context, WallpaperReceiver::class.java).apply {
+            putExtra("rule_id", rule.id)
+            putExtra("wallpaper_mode", mode.name)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleExactAlarm(time, pendingIntent, "sunset", rule.id)
+    }
+
+    /**
+     * 通用的精确闹钟调度方法。
+     */
+    private fun scheduleExactAlarm(
+        time: LocalTime,
+        pendingIntent: PendingIntent,
+        label: String,
+        ruleId: Long
+    ) {
+        val now = LocalDateTime.now()
+        var targetDateTime = LocalDateTime.of(LocalDate.now(), time)
+        if (targetDateTime.isBefore(now)) {
+            targetDateTime = targetDateTime.plusDays(1)
+        }
+
+        val triggerAtMillis = targetDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+        Log.d(TAG, "scheduleExactAlarm: $label for rule $ruleId at $time")
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (!alarmManager.canScheduleExactAlarms()) {
+                Log.w(TAG, "scheduleExactAlarm: no exact alarm permission for $label, using inexact")
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+                return
+            }
+        }
+
+        alarmManager.setExactAndAllowWhileIdle(
+            AlarmManager.RTC_WAKEUP,
+            triggerAtMillis,
+            pendingIntent
+        )
+    }
+
+    /**
+     * 取消日出日落模式的闹钟。
+     */
+    private fun cancelSunriseSunsetAlarms(rule: WallpaperRule) {
+        val dayIntent = Intent(context, WallpaperReceiver::class.java).apply {
+            putExtra("wallpaper_mode", WallpaperMode.DAY.name)
+        }
+        val dayPendingIntent = PendingIntent.getBroadcast(
+            context,
+            getDayRequestCode(rule.id),
+            dayIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(dayPendingIntent)
+
+        val nightIntent = Intent(context, WallpaperReceiver::class.java).apply {
+            putExtra("wallpaper_mode", WallpaperMode.NIGHT.name)
+        }
+        val nightPendingIntent = PendingIntent.getBroadcast(
+            context,
+            getNightRequestCode(rule.id),
+            nightIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(nightPendingIntent)
+    }
+
+    /**
+     * 确保全局每日重算 Worker 已注册。
+     *
+     * 单一 Worker 内部遍历所有 SunriseSunset 规则统一处理。
+     * 无活跃规则时 Worker 自动停止链式注册。
+     */
+    private fun scheduleDailyRecalculation() {
+        DailyRecalculateWorker.scheduleNext(context)
+    }
+
+    // ==================== 固定时间模式 ====================
 
     private fun scheduleFixedTime(rule: WallpaperRule, time: LocalTime) {
         val now = LocalDateTime.now()
@@ -148,6 +382,8 @@ class WallpaperScheduler(
             pendingIntent
         )
     }
+
+    // ==================== 批量重调度 ====================
 
     suspend fun rescheduleAllRules(rules: List<WallpaperRule>) {
         rules.forEach { rule ->

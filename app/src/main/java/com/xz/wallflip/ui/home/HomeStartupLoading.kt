@@ -171,7 +171,7 @@ fun HomeStartupLoading(
                 AnimatedContent(targetState = progressText(progress), label = "cacheProgressText") { text ->
                     Text(
                         text = text,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                         style = MiuixTheme.textStyles.body2,
                         textAlign = TextAlign.Center
                     )

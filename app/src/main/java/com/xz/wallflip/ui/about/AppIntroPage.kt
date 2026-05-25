@@ -74,7 +74,7 @@ fun AppIntroPage(
                         text = "根据时间、系统深浅色和锁屏状态自动切换壁纸，让不同场景下的壁纸更自然。",
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                         style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                     )
                 }
             }

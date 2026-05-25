@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [RuleEntity::class],
-    version = 7,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -104,6 +104,50 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE rules ADD COLUMN latitude REAL")
+                db.execSQL("ALTER TABLE rules ADD COLUMN longitude REAL")
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 重命名 day 系列 → dayLock 系列
+                db.execSQL("ALTER TABLE rules RENAME COLUMN dayWallpaperType TO dayLockWallpaperType")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN dayWallpaperUri TO dayLockWallpaperUri")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN dayWallpaperColor TO dayLockWallpaperColor")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN dayWallpaperPortraitTransform TO dayLockWallpaperPortraitTransform")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN dayWallpaperLandscapeTransform TO dayLockWallpaperLandscapeTransform")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN dayWallpaperRenderedCachePath TO dayLockWallpaperRenderedCachePath")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN dayWallpaperRenderedLandscapeCachePath TO dayLockWallpaperRenderedLandscapeCachePath")
+                // 重命名 night 系列 → nightLock 系列
+                db.execSQL("ALTER TABLE rules RENAME COLUMN nightWallpaperType TO nightLockWallpaperType")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN nightWallpaperUri TO nightLockWallpaperUri")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN nightWallpaperColor TO nightLockWallpaperColor")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN nightWallpaperPortraitTransform TO nightLockWallpaperPortraitTransform")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN nightWallpaperLandscapeTransform TO nightLockWallpaperLandscapeTransform")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN nightWallpaperRenderedCachePath TO nightLockWallpaperRenderedCachePath")
+                db.execSQL("ALTER TABLE rules RENAME COLUMN nightWallpaperRenderedLandscapeCachePath TO nightLockWallpaperRenderedLandscapeCachePath")
+                // 新增 dayDesktop 系列
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperType TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperUri TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperColor INTEGER")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperPortraitTransform TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperLandscapeTransform TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperRenderedCachePath TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperRenderedLandscapeCachePath TEXT")
+                // 新增 nightDesktop 系列
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperType TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperUri TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperColor INTEGER")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperPortraitTransform TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperLandscapeTransform TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperRenderedCachePath TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperRenderedLandscapeCachePath TEXT")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -111,7 +155,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "wallflip_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .build()
                 INSTANCE = instance
                 instance

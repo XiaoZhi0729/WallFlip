@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.xz.wallflip.WallFlipApp
+import com.xz.wallflip.data.model.WallpaperMode
 import com.xz.wallflip.domain.livewallpaper.LiveWallpaperState
 
 class WallpaperWorker(
@@ -39,10 +40,24 @@ class WallpaperWorker(
             return Result.success()
         }
 
-        val wallpaper = rule.dayWallpaper
-        Log.d(TAG, "doWork: Selected wallpaper=$wallpaper")
-        LiveWallpaperState.saveCurrentWallpaper(applicationContext, wallpaper)
-        Log.d(TAG, "doWork: Saved wallpaper to state")
+        // 日出日落规则：根据 wallpaper_mode 选择 DAY/NIGHT 壁纸
+        val modeName = inputData.getString("wallpaper_mode")
+        val wallpaperMode = if (modeName == "NIGHT") WallpaperMode.NIGHT else WallpaperMode.DAY
+
+        val lockWallpaper = when (wallpaperMode) {
+            WallpaperMode.DAY -> rule.dayLockWallpaper
+            WallpaperMode.NIGHT -> rule.nightLockWallpaper ?: rule.dayLockWallpaper
+        }
+        val desktopWallpaper = when (wallpaperMode) {
+            WallpaperMode.DAY -> rule.dayDesktopWallpaper ?: rule.dayLockWallpaper
+            WallpaperMode.NIGHT -> rule.nightDesktopWallpaper
+                ?: rule.nightLockWallpaper
+                ?: rule.dayDesktopWallpaper
+                ?: rule.dayLockWallpaper
+        }
+        Log.d(TAG, "doWork: mode=$wallpaperMode, lock=$lockWallpaper, desktop=$desktopWallpaper")
+        LiveWallpaperState.saveWallpapers(applicationContext, lockWallpaper, desktopWallpaper)
+        Log.d(TAG, "doWork: Saved wallpapers to state")
 
         val scheduled = scheduler.scheduleRule(rule, applyImmediately = false)
         Log.d(TAG, "doWork: Rescheduled rule, success=$scheduled")
