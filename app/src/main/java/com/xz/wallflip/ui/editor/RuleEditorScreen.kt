@@ -99,7 +99,12 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixShape
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.launch
 import java.time.LocalTime
 
@@ -135,6 +140,8 @@ fun RuleEditorScreen(
         }
     }
     var editingTimeType by rememberSaveable { mutableStateOf<TimeType?>(null) }
+    var showUnsavedDialog by remember { mutableStateOf(false) }
+    var unsavedDialogMounted by remember { mutableStateOf(false) }
 
     val fixedExpanded = triggerType == TriggerType.FIXED_TIME
     val fixedBlur by animateFloatAsState(
@@ -166,6 +173,15 @@ fun RuleEditorScreen(
         }
     }
 
+    BackHandler {
+        if (viewModel.hasChanges()) {
+            unsavedDialogMounted = true
+            showUnsavedDialog = true
+        } else {
+            nav.pop()
+        }
+    }
+
     Scaffold(
         topBar = {
             BlurredTopBar(backdrop = backdrop) {
@@ -174,7 +190,14 @@ fun RuleEditorScreen(
                     color = androidx.compose.ui.graphics.Color.Transparent,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
-                        IconButton(onClick = { nav.pop() }) {
+                        IconButton(onClick = {
+                            if (viewModel.hasChanges()) {
+                                unsavedDialogMounted = true
+                                showUnsavedDialog = true
+                            } else {
+                                nav.pop()
+                            }
+                        }) {
                             Icon(MiuixIcons.Back, contentDescription = "返回")
                         }
                     },
@@ -213,63 +236,59 @@ fun RuleEditorScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        val sharedKeyDay = "wallpaper_picker_day_${viewModel.ruleId ?: "new"}"
-                        NavSharedElement(
-                            key = sharedKeyDay,
-                            cornerRadius = 12.dp,
-                            clipContent = false,
+                        val sharedKeyDayLock = "wallpaper_picker_day_${viewModel.ruleId ?: "new"}_lock"
+                        val sharedKeyDayDesktop = "wallpaper_picker_day_${viewModel.ruleId ?: "new"}_desktop"
+                        StackedWallpaperPickerCard(
+                            lockSource = dayLockWallpaper,
+                            desktopSource = dayDesktopWallpaper,
+                            label = "浅色模式",
+                            aspectRatio = pickerAspectRatio,
+                            lockSharedKey = sharedKeyDayLock,
+                            desktopSharedKey = sharedKeyDayDesktop,
+                            sharedCornerRadius = 12.dp,
+                            onClick = { topIsLock ->
+                                val initialPage = if (topIsLock) 0 else 1
+                                val key = if (topIsLock) sharedKeyDayLock else sharedKeyDayDesktop
+                                nav.push(
+                                    item = com.xz.wallflip.navigation.Screen.WallpaperDualCropEditor(
+                                        ruleId = viewModel.ruleId,
+                                        mode = WallpaperMode.DAY,
+                                        initialPage = initialPage,
+                                        sharedKey = key
+                                    ),
+                                    type = NavTransitionType.Zoom,
+                                    sharedKey = key
+                                )
+                            },
                             modifier = Modifier.weight(1f)
-                        ) {
-                            StackedWallpaperPickerCard(
-                                lockSource = dayLockWallpaper,
-                                desktopSource = dayDesktopWallpaper,
-                                label = "浅色模式",
-                                aspectRatio = pickerAspectRatio,
-                                onClick = { topIsLock ->
-                                    val initialPage = if (topIsLock) 0 else 1
-                                    nav.push(
-                                        item = com.xz.wallflip.navigation.Screen.WallpaperDualCropEditor(
-                                            ruleId = viewModel.ruleId,
-                                            mode = WallpaperMode.DAY,
-                                            initialPage = initialPage,
-                                            sharedKey = sharedKeyDay
-                                        ),
-                                        type = NavTransitionType.Zoom,
-                                        sharedKey = sharedKeyDay
-                                    )
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                        )
 
-                        val sharedKeyNight = "wallpaper_picker_night_${viewModel.ruleId ?: "new"}"
-                        NavSharedElement(
-                            key = sharedKeyNight,
-                            cornerRadius = 12.dp,
-                            clipContent = false,
+                        val sharedKeyNightLock = "wallpaper_picker_night_${viewModel.ruleId ?: "new"}_lock"
+                        val sharedKeyNightDesktop = "wallpaper_picker_night_${viewModel.ruleId ?: "new"}_desktop"
+                        StackedWallpaperPickerCard(
+                            lockSource = nightLockWallpaper,
+                            desktopSource = nightDesktopWallpaper,
+                            label = "深色模式",
+                            aspectRatio = pickerAspectRatio,
+                            lockSharedKey = sharedKeyNightLock,
+                            desktopSharedKey = sharedKeyNightDesktop,
+                            sharedCornerRadius = 12.dp,
+                            onClick = { topIsLock ->
+                                val initialPage = if (topIsLock) 0 else 1
+                                val key = if (topIsLock) sharedKeyNightLock else sharedKeyNightDesktop
+                                nav.push(
+                                    item = com.xz.wallflip.navigation.Screen.WallpaperDualCropEditor(
+                                        ruleId = viewModel.ruleId,
+                                        mode = WallpaperMode.NIGHT,
+                                        initialPage = initialPage,
+                                        sharedKey = key
+                                    ),
+                                    type = NavTransitionType.Zoom,
+                                    sharedKey = key
+                                )
+                            },
                             modifier = Modifier.weight(1f)
-                        ) {
-                            StackedWallpaperPickerCard(
-                                lockSource = nightLockWallpaper,
-                                desktopSource = nightDesktopWallpaper,
-                                label = "深色模式",
-                                aspectRatio = pickerAspectRatio,
-                                onClick = { topIsLock ->
-                                    val initialPage = if (topIsLock) 0 else 1
-                                    nav.push(
-                                        item = com.xz.wallflip.navigation.Screen.WallpaperDualCropEditor(
-                                            ruleId = viewModel.ruleId,
-                                            mode = WallpaperMode.NIGHT,
-                                            initialPage = initialPage,
-                                            sharedKey = sharedKeyNight
-                                        ),
-                                        type = NavTransitionType.Zoom,
-                                        sharedKey = sharedKeyNight
-                                    )
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                        )
                     }
                 }
 
@@ -571,10 +590,63 @@ fun RuleEditorScreen(
 
                 item { Spacer(Modifier.height(72.dp)) }
             }
+
+            if (unsavedDialogMounted) {
+                val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+                val bgColor = if (isDark) Color(0xFF242424) else Color(0xFFFFFFFF)
+                val btnColor = if (isDark) Color(0xFF434343) else Color(0xFFF0F0F0)
+                val textColor = if (isDark) Color.White else Color.Black
+
+                OverlayDialog(
+                    show = showUnsavedDialog,
+                    title = "是否保存修改？",
+                    titleColor = textColor,
+                    summary = "当前规则已发生更改，是否保存此操作？",
+                    summaryColor = textColor,
+                    backgroundColor = bgColor,
+                    exitDurationMillis = 500,
+                    onDismissRequest = { showUnsavedDialog = false },
+                    onDismissFinished = { unsavedDialogMounted = false },
+                    content = {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextButton(
+                                text = "不保存",
+                                onClick = {
+                                    showUnsavedDialog = false
+                                    unsavedDialogMounted = false
+                                    nav.pop()
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.textButtonColors(
+                                    color = btnColor,
+                                    textColor = textColor
+                                )
+                            )
+                            Spacer(Modifier.width(20.dp))
+                            TextButton(
+                                text = "保存",
+                                onClick = {
+                                    showUnsavedDialog = false
+                                    viewModel.saveRule {
+                                        unsavedDialogMounted = false
+                                        nav.pop()
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.textButtonColors(
+                                    color = Color(0xFF3382FF),
+                                    textColor = Color.White
+                                )
+                            )
+                        }
+                    }
+                )
+            }
         }
     }
-
-    // ─── 时间选择器 ───
     // 用 lastEditingTimeType 锁住 title，关闭动画期间 editingTimeType 变 null 时 title 保持不变
     var lastEditingTimeType by remember { mutableStateOf(TimeType.START) }
     LaunchedEffect(editingTimeType) {
@@ -657,12 +729,15 @@ private fun StackedWallpaperPickerCard(
     label: String,
     onClick: (topIsLock: Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    aspectRatio: Float = 9f / 19.5f
+    aspectRatio: Float = 9f / 19.5f,
+    lockSharedKey: String = "",
+    desktopSharedKey: String = "",
+    sharedCornerRadius: androidx.compose.ui.unit.Dp = 12.dp
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val context = LocalContext.current
-    var topIsLock by remember { mutableStateOf(true) }
+    var topIsLock by rememberSaveable { mutableStateOf(true) }
 
     val effectiveLock = lockSource ?: desktopSource
     val effectiveDesktop = desktopSource ?: lockSource
@@ -929,39 +1004,45 @@ private fun StackedWallpaperPickerCard(
                     // ==========================================
                     // 3. 【最上层 (Card A)】- 滑出主卡（锁屏）
                     // ==========================================
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .offset { IntOffset(0, topTransYVal.dp.roundToPx()) }
-                            .graphicsLayer {
-                                scaleX = topScaleVal
-                                scaleY = topScaleVal
-                                alpha = topAlphaVal
-                                shadowElevation = with(density) { 8.dp.toPx() }
-                                shape = cardShape
-                            }
-                            .clip(cardShape)
+                    NavSharedElement(
+                        key = lockSharedKey,
+                        cornerRadius = sharedCornerRadius,
+                        clipContent = false
                     ) {
-                        WallpaperThumbnail(
-                            source = effectiveLock,
-                            modifier = Modifier.fillMaxSize(),
-                            size = null,
-                            onClick = { onClick(true) },
-                            showBorder = false,
-                            showBackground = true,
-                            useTransform = true,
-                            fillParent = true
-                        )
-                        Text(
-                            text = "锁屏",
-                            style = MiuixTheme.textStyles.body2.copy(
-                                fontSize = 13.sp,
-                                color = lockTextColor
-                            ),
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 16.dp)
-                        )
+                                .fillMaxSize()
+                                .offset { IntOffset(0, topTransYVal.dp.roundToPx()) }
+                                .graphicsLayer {
+                                    scaleX = topScaleVal
+                                    scaleY = topScaleVal
+                                    alpha = topAlphaVal
+                                    shadowElevation = with(density) { 8.dp.toPx() }
+                                    shape = cardShape
+                                }
+                                .clip(cardShape)
+                        ) {
+                            WallpaperThumbnail(
+                                source = effectiveLock,
+                                modifier = Modifier.fillMaxSize(),
+                                size = null,
+                                onClick = { onClick(true) },
+                                showBorder = false,
+                                showBackground = true,
+                                useTransform = true,
+                                fillParent = true
+                            )
+                            Text(
+                                text = "锁屏",
+                                style = MiuixTheme.textStyles.body2.copy(
+                                    fontSize = 13.sp,
+                                    color = lockTextColor
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 16.dp)
+                            )
+                        }
                     }
                 } else {
                     // === 反向角色流转 ===
@@ -1057,39 +1138,45 @@ private fun StackedWallpaperPickerCard(
                     // ==========================================
                     // 3. 【最上层 (Card A)】- 滑出主卡（桌面）
                     // ==========================================
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .offset { IntOffset(0, topTransYVal.dp.roundToPx()) }
-                            .graphicsLayer {
-                                scaleX = topScaleVal
-                                scaleY = topScaleVal
-                                alpha = topAlphaVal
-                                shadowElevation = with(density) { 8.dp.toPx() }
-                                shape = cardShape
-                            }
-                            .clip(cardShape)
+                    NavSharedElement(
+                        key = desktopSharedKey,
+                        cornerRadius = sharedCornerRadius,
+                        clipContent = false
                     ) {
-                        WallpaperThumbnail(
-                            source = effectiveDesktop,
-                            modifier = Modifier.fillMaxSize(),
-                            size = null,
-                            onClick = { onClick(false) },
-                            showBorder = false,
-                            showBackground = true,
-                            useTransform = true,
-                            fillParent = true
-                        )
-                        Text(
-                            text = "桌面",
-                            style = MiuixTheme.textStyles.body2.copy(
-                                fontSize = 13.sp,
-                                color = desktopTextColor
-                            ),
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 16.dp)
-                        )
+                                .fillMaxSize()
+                                .offset { IntOffset(0, topTransYVal.dp.roundToPx()) }
+                                .graphicsLayer {
+                                    scaleX = topScaleVal
+                                    scaleY = topScaleVal
+                                    alpha = topAlphaVal
+                                    shadowElevation = with(density) { 8.dp.toPx() }
+                                    shape = cardShape
+                                }
+                                .clip(cardShape)
+                        ) {
+                            WallpaperThumbnail(
+                                source = effectiveDesktop,
+                                modifier = Modifier.fillMaxSize(),
+                                size = null,
+                                onClick = { onClick(false) },
+                                showBorder = false,
+                                showBackground = true,
+                                useTransform = true,
+                                fillParent = true
+                            )
+                            Text(
+                                text = "桌面",
+                                style = MiuixTheme.textStyles.body2.copy(
+                                    fontSize = 13.sp,
+                                    color = desktopTextColor
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 16.dp)
+                            )
+                        }
                     }
                 }
             }
