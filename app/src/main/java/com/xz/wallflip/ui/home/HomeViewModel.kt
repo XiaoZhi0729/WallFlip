@@ -21,6 +21,9 @@ class HomeViewModel(
     private val _rules = MutableStateFlow<List<WallpaperRule>>(emptyList())
     val rules: StateFlow<List<WallpaperRule>> = _rules.asStateFlow()
 
+    private val _isLoaded = MutableStateFlow(false)
+    val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
+
     private val _selectedIds = MutableStateFlow<Set<Long>>(emptySet())
     val selectedIds: StateFlow<Set<Long>> = _selectedIds.asStateFlow()
 
@@ -75,6 +78,7 @@ class HomeViewModel(
         viewModelScope.launch {
             repository.getAllRules().collect { ruleList ->
                 _rules.value = ruleList
+                _isLoaded.value = true
             }
         }
     }

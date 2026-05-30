@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
@@ -162,6 +164,7 @@ fun HomeScreen(
     playWelcomeEntryAnimation: Boolean = false,
 ) {
     val rules by viewModel.rules.collectAsState()
+    val isLoaded by viewModel.isLoaded.collectAsState()
     val selectedIds by viewModel.selectedIds.collectAsState()
     val isInSelectionMode by viewModel.isInSelectionMode.collectAsState()
     val density = LocalDensity.current
@@ -235,10 +238,16 @@ fun HomeScreen(
     val settleOffsetY = remember { Animatable(0f) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
 
+    val context = LocalContext.current
+
     var updateInfo by remember { mutableStateOf<com.xz.wallflip.update.UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
         val result = com.xz.wallflip.update.UpdateChecker.check(com.xz.wallflip.BuildConfig.VERSION_CODE)
-        if (result is com.xz.wallflip.update.CheckResult.HasUpdate) updateInfo = result.info
+        if (result is com.xz.wallflip.update.CheckResult.HasUpdate) {
+            updateInfo = result.info
+        }
+        com.xz.wallflip.data.preferences.AppPreferences(context).hasUpdateAvailable =
+            result is com.xz.wallflip.update.CheckResult.HasUpdate
     }
 
     // 选择模式状态
@@ -570,7 +579,6 @@ fun HomeScreen(
     }
 
     val showLiveWallpaperGuide by viewModel.showLiveWallpaperGuide.collectAsState()
-    val context = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -676,7 +684,9 @@ fun HomeScreen(
                     LiveWallpaperHelper.openLiveWallpaperChooser(context)
                 }
 
-                if (renderedRules.isEmpty()) {
+                if (!isLoaded && renderedRules.isEmpty()) {
+                    // 数据尚未加载完毕，不显示任何内容（避免闪现空状态）
+                } else if (renderedRules.isEmpty()) {
                     val contentProgress = ((welcomeEntryProgress.value - 0.12f) / 0.88f).coerceIn(0f, 1f)
                     Column(
                         modifier = Modifier
@@ -695,19 +705,25 @@ fun HomeScreen(
                             ),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val darkenAlpha by animateFloatAsState(
-                            targetValue = if (showLiveWallpaperGuide) 0f else 0.7f,
-                            animationSpec = spring(stiffness = Spring.StiffnessLow),
-                            label = "darken"
+                        val heightProgress by animateFloatAsState(
+                            targetValue = if (showLiveWallpaperGuide) 1f else 0f,
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessLow),
+                            label = "guide_card_height"
                         )
-                        AnimatedVisibility(
-                            visible = showLiveWallpaperGuide,
-                            enter = fadeIn(spring(stiffness = Spring.StiffnessLow)) +
-                                    scaleIn(initialScale = 0.8f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow)) +
-                                    androidx.compose.animation.expandVertically(spring(stiffness = Spring.StiffnessLow)),
-                            exit = fadeOut(spring(stiffness = Spring.StiffnessLow)) +
-                                   scaleOut(targetScale = 0.5f, animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessLow)) +
-                                   androidx.compose.animation.shrinkVertically(animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessLow), shrinkTowards = Alignment.Top)
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    val animatedHeight = (placeable.height * heightProgress)
+                                        .roundToInt()
+                                        .coerceAtLeast(0)
+                                    layout(placeable.width, animatedHeight) {
+                                        placeable.placeRelative(0, 0)
+                                    }
+                                }
                         ) {
                             NavSharedElement(
                                 key = LIVE_WALLPAPER_GUIDE_KEY,
@@ -715,12 +731,7 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .graphicsLayer {
-                                        if (darkenAlpha > 0f) {
-                                            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(
-                                                Color.Black.copy(alpha = darkenAlpha),
-                                                androidx.compose.ui.graphics.BlendMode.Darken
-                                            )
-                                        }
+                                        alpha = heightProgress
                                     },
                             ) {
                                 LiveWallpaperGuideCard(
@@ -838,19 +849,25 @@ fun HomeScreen(
                                 key = "guide_card",
                                 span = { androidx.compose.foundation.lazy.grid.GridItemSpan(gridColumns) }
                             ) {
-                                val darkenAlpha by animateFloatAsState(
-                                    targetValue = if (showLiveWallpaperGuide) 0f else 0.7f,
-                                    animationSpec = spring(stiffness = Spring.StiffnessLow),
-                                    label = "darken"
+                                val heightProgress by animateFloatAsState(
+                                    targetValue = if (showLiveWallpaperGuide) 1f else 0f,
+                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessLow),
+                                    label = "guide_card_height"
                                 )
-                                AnimatedVisibility(
-                                    visible = showLiveWallpaperGuide,
-                                    enter = fadeIn(spring(stiffness = Spring.StiffnessLow)) + 
-                                            scaleIn(initialScale = 0.8f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow)) + 
-                                            androidx.compose.animation.expandVertically(spring(stiffness = Spring.StiffnessLow)),
-                                    exit = fadeOut(spring(stiffness = Spring.StiffnessLow)) + 
-                                           scaleOut(targetScale = 0.5f, animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessLow)) + 
-                                           androidx.compose.animation.shrinkVertically(animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessLow), shrinkTowards = Alignment.Top)
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .layout { measurable, constraints ->
+                                            val placeable = measurable.measure(constraints)
+                                            val animatedHeight = (placeable.height * heightProgress)
+                                                .roundToInt()
+                                                .coerceAtLeast(0)
+                                            layout(placeable.width, animatedHeight) {
+                                                placeable.placeRelative(0, 0)
+                                            }
+                                        }
                                 ) {
                                     NavSharedElement(
                                         key = LIVE_WALLPAPER_GUIDE_KEY,
@@ -858,12 +875,7 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .graphicsLayer {
-                                                if (darkenAlpha > 0f) {
-                                                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(
-                                                        Color.Black.copy(alpha = darkenAlpha),
-                                                        androidx.compose.ui.graphics.BlendMode.Darken
-                                                    )
-                                                }
+                                                alpha = heightProgress
                                             },
                                     ) {
                                         LiveWallpaperGuideCard(
@@ -1020,6 +1032,24 @@ fun HomeScreen(
 
                     // 🚀 新的顶层 Overlay 渲染（解决回收导致消失的问题） 🚀
                     val overlayState = dragState
+
+                    val liftedShadowElevationTarget = when (val state = overlayState) {
+                        is DragState.Dragging -> dragShadowElevationPx
+                        is DragState.Settling -> calculateSettleShadowElevation(
+                            startOffset = state.startOffset,
+                            currentOffsetX = settleOffsetX.value,
+                            currentOffsetY = settleOffsetY.value,
+                            maxElevationPx = dragShadowElevationPx,
+                            maxDistancePx = settleShadowMaxDistancePx
+                        )
+                        else -> 0f
+                    }
+                    val liftedShadowElevation by animateFloatAsState(
+                        targetValue = liftedShadowElevationTarget,
+                        animationSpec = dragShadowSpec,
+                        label = "overlay-shadow"
+                    )
+
                     if (overlayState is DragState.Dragging || overlayState is DragState.Settling) {
                         val ruleId = when (overlayState) {
                             is DragState.Dragging -> overlayState.ruleId
@@ -1034,22 +1064,6 @@ fun HomeScreen(
                                 is DragState.Settling -> overlayState.itemSize
                                 else -> IntSize.Zero
                             }
-
-                            val liftedShadowElevation by animateFloatAsState(
-                                targetValue = when (overlayState) {
-                                    is DragState.Dragging -> dragShadowElevationPx
-                                    is DragState.Settling -> calculateSettleShadowElevation(
-                                        startOffset = overlayState.startOffset,
-                                        currentOffsetX = settleOffsetX.value,
-                                        currentOffsetY = settleOffsetY.value,
-                                        maxElevationPx = dragShadowElevationPx,
-                                        maxDistancePx = settleShadowMaxDistancePx
-                                    )
-                                    else -> 0f
-                                },
-                                animationSpec = dragShadowSpec,
-                                label = "overlay-shadow"
-                            )
 
                             val liftedCardOffset = when (overlayState) {
                                 is DragState.Dragging -> {
@@ -1380,7 +1394,8 @@ private fun findDragTargetIndex(
     fallbackIndex: Int
 ): Int? {
     val visibleItems = layoutInfo.visibleItemsInfo
-        .filter { it.index >= 0 && it.size.width > 0 && it.size.height > 0 }
+        // 只取规则卡片（Long key），跳过 guide_card（String key）；grid index 减 1 对齐 rules index
+        .filter { it.key is Long && it.size.width > 0 && it.size.height > 0 }
         .map { item ->
             val bounds = Rect(
                 left = item.offset.x.toFloat(),
@@ -1388,7 +1403,7 @@ private fun findDragTargetIndex(
                 right = (item.offset.x + item.size.width).toFloat(),
                 bottom = (item.offset.y + item.size.height).toFloat()
             )
-            IndexedGridBounds(index = item.index, bounds = bounds)
+            IndexedGridBounds(index = item.index - 1, bounds = bounds)
         }
 
     if (visibleItems.isEmpty()) return fallbackIndex.takeIf { it >= 0 }
