@@ -11,7 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RectF
+import android.media.MediaPlayer
 import android.os.Build
 import android.service.wallpaper.WallpaperService
 import android.util.Log
@@ -28,12 +28,25 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlin.coroutines.resume
+
+internal fun hasPlayableVideoWallpaperFields(
+    isVideoWallpaper: Boolean,
+    livePhotoEnabled: Boolean,
+    livePhotoVideoFileName: String?
+): Boolean = isVideoWallpaper && livePhotoEnabled && livePhotoVideoFileName != null
+
+internal fun WallpaperSource?.isPlayableVideoWallpaper(): Boolean =
+    this is WallpaperSource.LocalImage &&
+        hasPlayableVideoWallpaperFields(isVideoWallpaper, livePhotoEnabled, livePhotoVideoFileName)
 
 class WallFlipLiveWallpaperService : WallpaperService() {
     companion object {
@@ -95,25 +108,119 @@ class WallFlipLiveWallpaperService : WallpaperService() {
         private var lastDrawnSource: WallpaperSource? = null
         private var lastDrawnBitmap: Bitmap? = null
         private var hasDrawnSuccessfully = false
-        private var renderJob: kotlinx.coroutines.Job? = null
+        private var skipTransitionOnNextDraw = false
+        @Volatile private var activeJob: kotlinx.coroutines.Job? = null
+        @Volatile private var livePhotoJob: kotlinx.coroutines.Job? = null
 
-        @Volatile
-        private var isLockScreenVisible = false
+        @Volatile private var isVideoPlaying: Boolean = false
+        @Volatile private var shouldPlayLivePhoto: Boolean = false
+        @Volatile private var currentStaticBitmap: Bitmap? = null
+        @Volatile private var isLockScreenVisible = false
+        @Volatile private var isFinishingLockPhotoOnDesktop: Boolean = false
+        @Volatile private var cachedLockSource: WallpaperSource? = null
+        @Volatile private var cachedDesktopSource: WallpaperSource? = null
 
-        @Volatile
-        private var cachedLockSource: WallpaperSource? = null
-        @Volatile
-        private var cachedDesktopSource: WallpaperSource? = null
+        private val engineId = Integer.toHexString(System.identityHashCode(this))
+        @Volatile private var wallpaperFlags: Int = 0
+        @Volatile private var keyguardPollJob: kotlinx.coroutines.Job? = null
 
-        private fun startRender(providedSource: WallpaperSource? = null) {
-            renderJob?.cancel()
-            renderJob = scope.launch { loadAndDrawWallpaper(providedSource) }
+        private var mediaPlayer: MediaPlayer? = null
+        @Volatile private var videoGlPlayer: VideoGlPlayer? = null
+        private var glThread: WallpaperGlThread? = null
+
+        private fun flagsStr(): String =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+                getWallpaperFlags().toString() else "n/a"
+
+        // true = 锁屏 surface, false = 桌面 surface, null = 合并/未知 → 回退 keyguard
+        private fun effectiveLockSurface(): Boolean? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+            val f = wallpaperFlags.takeIf { it != 0 } ?: getWallpaperFlags()
+            val lock = f and WallpaperManager.FLAG_LOCK != 0
+            val sys = f and WallpaperManager.FLAG_SYSTEM != 0
+            return when {
+                lock && !sys -> true
+                sys && !lock -> false
+                else -> null            // 同时含两 flag，或 0/未知
+            }
         }
 
-        private fun startRenderForCurrentSurface() {
-            renderJob?.cancel()
-            renderJob = scope.launch {
-                val source = if (isLockScreenVisible) {
+        private fun resolveIsLock(): Boolean = effectiveLockSurface() ?: isLockScreenVisible
+
+        // ColorOS 直接滑动解锁时不发 USER_PRESENT 也不触发 onVisibilityChanged，
+        // 此轮询在亮屏+锁屏期间以 ~300ms 间隔检测 keyguard 变化，一旦解锁立即切桌面壁纸。
+        // 正常收到 USER_PRESENT 的设备（如小米）先走广播路径并 stop 轮询，不会重复渲染。
+        private fun startKeyguardPolling() {
+            keyguardPollJob?.cancel()
+            keyguardPollJob = scope.launch {
+                val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                // 上限 ~2 分钟（400 次）防止用户长时间停留锁屏 / AOD 时无限轮询耗电；
+                // 正常息屏 (SCREEN_OFF) 或解锁会更早停止。
+                var remaining = 400
+                while (isActive && remaining-- > 0) {
+                    kotlinx.coroutines.delay(300)
+                    if (!km.isKeyguardLocked) {
+                        Log.d(TAG, "[$engineId] keyguardPoll: unlock detected!")
+                        handleUnlockToDesktop()
+                        return@launch
+                    }
+                }
+                Log.d(TAG, "[$engineId] keyguardPoll: stopped (timeout or cancelled)")
+            }
+        }
+
+        private fun stopKeyguardPolling() {
+            keyguardPollJob?.cancel()
+            keyguardPollJob = null
+        }
+
+        // 解锁进桌面的统一入口，被 USER_PRESENT 广播与 keyguard 轮询共享。
+        // 幂等：若已切到桌面（isLockScreenVisible 已为 false）直接返回，
+        // 避免「轮询先检测到 + 随后 USER_PRESENT 又到」造成的二次渲染。
+        private fun handleUnlockToDesktop() {
+            stopKeyguardPolling()
+            if (!isLockScreenVisible) return
+            isLockScreenVisible = false
+            val lockSurface = effectiveLockSurface()
+            when (lockSurface) {
+                true -> Unit
+                false -> startRenderForCurrentSurface(playLivePhoto = true)
+                null -> if (isVideoPlaying) {
+                    isFinishingLockPhotoOnDesktop = true
+                    shouldPlayLivePhoto = false
+                } else {
+                    startRenderForCurrentSurface(playLivePhoto = true)
+                }
+            }
+        }
+
+        private fun startRender(providedSource: WallpaperSource? = null) {
+            val jobToWait = livePhotoJob
+            activeJob?.cancel()
+            livePhotoJob?.cancel()
+            livePhotoJob = null
+            activeJob = scope.launch {
+                jobToWait?.join()
+                if (!coroutineContext.isActive) return@launch
+                isVideoPlaying = false
+                currentStaticBitmap = null
+                loadAndDrawWallpaper(providedSource)
+            }
+        }
+
+        private fun startRenderForCurrentSurface(playLivePhoto: Boolean = false) {
+            isFinishingLockPhotoOnDesktop = false
+            if (playLivePhoto) shouldPlayLivePhoto = true
+            val jobToWait = livePhotoJob
+            activeJob?.cancel()
+            livePhotoJob?.cancel()
+            livePhotoJob = null
+            activeJob = scope.launch {
+                jobToWait?.join()
+                if (!coroutineContext.isActive) return@launch
+                isVideoPlaying = false
+                currentStaticBitmap = null
+                val source = if (resolveIsLock()) {
                     cachedLockSource
                         ?: LiveWallpaperState.getLockWallpaper(this@WallFlipLiveWallpaperService)
                 } else {
@@ -147,27 +254,33 @@ class WallFlipLiveWallpaperService : WallpaperService() {
 
         private val screenStateReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                val lockSurface = effectiveLockSurface()
                 when (intent.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        Log.d(TAG, "screenStateReceiver: SCREEN_OFF -> lock screen")
+                        Log.d(TAG, "[$engineId f=${flagsStr()}] screenStateReceiver: SCREEN_OFF (lockSurface=$lockSurface)")
+                        stopKeyguardPolling()
                         isLockScreenVisible = true
+                        // 桌面专属引擎：屏幕灭时桌面 surface 不可见，无需重绘
+                        if (lockSurface == false) return
+                        isFinishingLockPhotoOnDesktop = false  // 强制切换，清除收尾状态
                         startRenderForCurrentSurface()
                     }
                     Intent.ACTION_SCREEN_ON -> {
                         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                        isLockScreenVisible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            km.isKeyguardLocked
-                        } else {
-                            @Suppress("DEPRECATION")
-                            km.isKeyguardLocked
+                        isLockScreenVisible = km.isKeyguardLocked
+                        // 实况只在锁屏 surface 播放；合并/旧设备回退 keyguard
+                        val playLivePhoto = lockSurface ?: isLockScreenVisible
+                        Log.d(TAG, "[$engineId f=${flagsStr()}] screenStateReceiver: SCREEN_ON -> isLocked=$isLockScreenVisible, lockSurface=$lockSurface, playLivePhoto=$playLivePhoto")
+                        startRenderForCurrentSurface(playLivePhoto = playLivePhoto)
+                        // ColorOS 解锁时不发 USER_PRESENT / onVisibilityChanged，
+                        // 轮询 keyguard 状态来补偿缺失的解锁信号
+                        if (isLockScreenVisible) {
+                            startKeyguardPolling()
                         }
-                        Log.d(TAG, "screenStateReceiver: SCREEN_ON -> isLocked=$isLockScreenVisible")
-                        startRenderForCurrentSurface()
                     }
                     Intent.ACTION_USER_PRESENT -> {
-                        Log.d(TAG, "screenStateReceiver: USER_PRESENT -> desktop")
-                        isLockScreenVisible = false
-                        startRenderForCurrentSurface()
+                        Log.d(TAG, "[$engineId f=${flagsStr()}] screenStateReceiver: USER_PRESENT (lockSurface=$lockSurface)")
+                        handleUnlockToDesktop()
                     }
                 }
             }
@@ -175,21 +288,18 @@ class WallFlipLiveWallpaperService : WallpaperService() {
 
         private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
         private val imageLoader = ImageLoader(this@WallFlipLiveWallpaperService)
-        private val sharedPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
-            Log.d(TAG, "onCreate: Engine created, Process=${android.os.Process.myPid()}")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                wallpaperFlags = getWallpaperFlags()
+            }
+            Log.d(TAG, "[$engineId f=${flagsStr()}] onCreate: Engine created, Process=${android.os.Process.myPid()}")
 
             // 初始化锁屏状态
             val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-            isLockScreenVisible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                km.isKeyguardLocked
-            } else {
-                @Suppress("DEPRECATION")
-                km.isKeyguardLocked
-            }
-            Log.d(TAG, "onCreate: initial isLockScreenVisible=$isLockScreenVisible")
+            isLockScreenVisible = km.isKeyguardLocked
+            Log.d(TAG, "[$engineId f=${flagsStr()}] onCreate: initial isLockScreenVisible=$isLockScreenVisible")
 
             // 注册 wallpaper update BroadcastReceiver
             val updateFilter = LiveWallpaperUpdateReceiver.createIntentFilter()
@@ -220,37 +330,67 @@ class WallFlipLiveWallpaperService : WallpaperService() {
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             Log.d(TAG, "onSurfaceCreated: Surface created")
-            startRenderForCurrentSurface()
+            // GL thread initialized in onSurfaceChanged (needs width/height)
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             Log.d(TAG, "onSurfaceChanged: format=$format, width=$width, height=$height")
+            glThread?.release()
+            glThread = WallpaperGlThread().also { it.start(holder.surface, width, height) }
+            startRenderForCurrentSurface()
+        }
+
+        override fun onSurfaceDestroyed(holder: SurfaceHolder) {
+            stopVideoPlayback()
+            releaseMediaPlayer()
+            glThread?.release()
+            glThread = null
+            super.onSurfaceDestroyed(holder)
+        }
+
+        // API 34+：系统在 surface 身份（锁屏/桌面）确定或变化时回调。
+        // 拿到确定的 flags 后立即按正确身份重绘，不再依赖 keyguard 猜测。
+        override fun onWallpaperFlagsChanged(which: Int) {
+            super.onWallpaperFlagsChanged(which)
+            val old = wallpaperFlags
+            wallpaperFlags = which
+            Log.d(TAG, "[$engineId] onWallpaperFlagsChanged: $old -> $which")
             startRenderForCurrentSurface()
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
-            Log.d(TAG, "onVisibilityChanged: visible=$visible")
+            Log.d(TAG, "[$engineId f=${flagsStr()}] onVisibilityChanged: visible=$visible")
+            if (!visible) {
+                if (!isFinishingLockPhotoOnDesktop) {
+                    val jobToWait = livePhotoJob
+                    activeJob?.cancel()
+                    livePhotoJob?.cancel()
+                    livePhotoJob = null
+                    activeJob = scope.launch {
+                        jobToWait?.join()
+                        if (!isActive) return@launch
+                        isVideoPlaying = false
+                        currentStaticBitmap = null
+                    }
+                }
+            }
             if (visible) {
-                // 清除上一次的缓存 bitmap，确保亮屏第一帧瞬间绘制，不播放过渡动画。
-                // 熄屏时 loadAndDrawWallpaper 因 !isVisible 跳过了绘制，
-                // lastDrawnBitmap 仍残留着熄屏前的旧图（如桌面壁纸），
-                // 亮屏时新旧图不同会触发 1000ms 渐变，用户看到闪烁。
-                lastDrawnBitmap = null
+                // 设置标志跳过下次绘制的过渡动画，但保留 lastDrawnBitmap 引用供快速重绘使用。
+                // 原来用 lastDrawnBitmap = null 防止亮屏时触发 1000ms 渐变，
+                // 但这导致快速重绘路径永远无法命中，每次亮屏都走完整 IO 加载。
+                skipTransitionOnNextDraw = true
 
                 // 实时查询 KeyguardManager，不依赖广播中缓存的旧值
                 // 广播投递是异步的，onVisibilityChanged 作为同步回调总是先到达，
                 // 等待广播更新 isLockScreenVisible 会导致渲染错误的壁纸（闪烁）
-                val wasLockScreen = isLockScreenVisible
+                // 仍同步更新 isLockScreenVisible 供合并/未知引擎回退，但切换判定基于 resolveIsLock()
+                val wasLock = resolveIsLock()
                 val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                isLockScreenVisible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    km.isKeyguardLocked
-                } else {
-                    @Suppress("DEPRECATION")
-                    km.isKeyguardLocked
-                }
-                val surfaceSwitched = wasLockScreen != isLockScreenVisible
-                Log.d(TAG, "onVisibilityChanged: isLockScreenVisible=$isLockScreenVisible (was=$wasLockScreen, switched=$surfaceSwitched)")
+                isLockScreenVisible = km.isKeyguardLocked
+                val nowLock = resolveIsLock()
+                val surfaceSwitched = wasLock != nowLock
+                Log.d(TAG, "[$engineId f=${flagsStr()}] onVisibilityChanged: resolveIsLock=$nowLock keyguard=$isLockScreenVisible (was=$wasLock, switched=$surfaceSwitched)")
 
                 if (isPreview || !hasDrawnSuccessfully || surfaceSwitched) {
                     Log.d(TAG, "onVisibilityChanged: Full load (preview=$isPreview, first=${!hasDrawnSuccessfully}, switched=$surfaceSwitched)")
@@ -258,25 +398,49 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                     return
                 }
 
-                renderJob?.cancel()
-                renderJob = scope.launch {
-                    val currentSource = withContext(Dispatchers.IO) {
-                        if (isLockScreenVisible) {
-                            cachedLockSource
-                                ?: LiveWallpaperState.getLockWallpaper(this@WallFlipLiveWallpaperService)
-                        } else {
-                            cachedDesktopSource
-                                ?: LiveWallpaperState.getDesktopWallpaper(this@WallFlipLiveWallpaperService)
+                val jobToWait = livePhotoJob
+                activeJob?.cancel()
+                livePhotoJob?.cancel()
+                livePhotoJob = null
+                activeJob = scope.launch {
+                    jobToWait?.join()
+                    if (!isActive) return@launch
+                    isVideoPlaying = false
+                    currentStaticBitmap = null
+
+                    val isLock = resolveIsLock()
+
+                    // source 优先从内存缓存读，避免 IO 线程
+                    val currentSource = if (isLock) {
+                        cachedLockSource ?: withContext(Dispatchers.IO) {
+                            LiveWallpaperState.getLockWallpaper(this@WallFlipLiveWallpaperService)
+                        }
+                    } else {
+                        cachedDesktopSource ?: withContext(Dispatchers.IO) {
+                            LiveWallpaperState.getDesktopWallpaper(this@WallFlipLiveWallpaperService)
                         }
                     }
+                    if (!isActive) return@launch
 
-                    if (currentSource == lastDrawnSource &&
-                        lastDrawnBitmap != null &&
-                        !lastDrawnBitmap!!.isRecycled) {
-                        Log.d(TAG, "onVisibilityChanged: Source unchanged, fast redraw")
-                        drawCachedBitmap()
+                    // 优先从 WallpaperCache 直接取（主线程内存查找，无 IO 开销）
+                    val cachedBitmap = currentSource?.let { WallpaperCache.get(it) }
+                    val isVideoSource = currentSource.isPlayableVideoWallpaper()
+                    if (cachedBitmap != null && !cachedBitmap.isRecycled) {
+                        Log.d(TAG, "[$engineId f=${flagsStr()}] onVisibilityChanged: Cache hit, instant draw (isLock=$isLock, isVideo=$isVideoSource)")
+                        skipTransitionOnNextDraw = false
+                        if (!isVideoSource) {
+                            // 非视频壁纸才绘制静态帧，视频壁纸由 playVideoWithCodec 负责
+                            drawSingleFrame(cachedBitmap)
+                        }
+                        lastDrawnSource = currentSource
+                        lastDrawnBitmap = cachedBitmap
+                        hasDrawnSuccessfully = true
+                        if (isLock || currentSource.isPlayableVideoWallpaper()) {
+                            triggerLivePhotoPlayback(currentSource, cachedBitmap)
+                        }
                     } else {
-                        Log.d(TAG, "onVisibilityChanged: Source changed or cache invalid, full load")
+                        Log.d(TAG, "[$engineId f=${flagsStr()}] onVisibilityChanged: Cache miss, full load (isLock=$isLock)")
+                        if (isLock) shouldPlayLivePhoto = true
                         loadAndDrawWallpaper(currentSource)
                     }
                 }
@@ -285,6 +449,10 @@ class WallFlipLiveWallpaperService : WallpaperService() {
 
         override fun onDestroy() {
             Log.d(TAG, "onDestroy: Engine destroyed")
+            activeJob?.cancel()
+            livePhotoJob?.cancel()
+            videoGlPlayer?.release()
+            videoGlPlayer = null
             try {
                 this@WallFlipLiveWallpaperService.unregisterReceiver(updateReceiver)
             } catch (_: Exception) {}
@@ -293,7 +461,8 @@ class WallFlipLiveWallpaperService : WallpaperService() {
             } catch (_: Exception) {}
             Log.d(TAG, "onDestroy: BroadcastReceivers unregistered")
             scope.cancel()
-            WallpaperCache.clear()
+            // 不调用 WallpaperCache.clear()：双引擎下会回收另一引擎仍在用的 bitmap。
+            // 缓存清理交给 Service.onTrimMemory 在内存吃紧时统一处理。
             lastDrawnSource = null
             lastDrawnBitmap = null
             hasDrawnSuccessfully = false
@@ -304,16 +473,26 @@ class WallFlipLiveWallpaperService : WallpaperService() {
         }
 
         private suspend fun loadAndDrawWallpaper(providedSource: WallpaperSource? = null) {
-            Log.d(TAG, "loadAndDrawWallpaper: Starting, isPreview=$isPreview, hasProvidedSource=${providedSource != null}")
+            if (isVideoPlaying) {
+                Log.d(TAG, "loadAndDrawWallpaper: Skipping - video playing")
+                return
+            }
+            Log.d(TAG, "[$engineId f=${flagsStr()}] loadAndDrawWallpaper: Starting, isPreview=$isPreview, resolveIsLock=${resolveIsLock()}, hasProvidedSource=${providedSource != null}")
+
+            // Consume the live photo trigger flag here to avoid stale triggers
+            val playLivePhoto = shouldPlayLivePhoto
+            shouldPlayLivePhoto = false
+
+            // Resolve source once so it's accessible in both IO and Main blocks
+            val resolvedSource: WallpaperSource? = providedSource ?: if (resolveIsLock()) {
+                cachedLockSource ?: LiveWallpaperState.getLockWallpaper(this@WallFlipLiveWallpaperService)
+            } else {
+                cachedDesktopSource ?: LiveWallpaperState.getDesktopWallpaper(this@WallFlipLiveWallpaperService)
+            }
 
             // 在 IO 线程加载图片
             val bitmap = withContext(Dispatchers.IO) {
-                val source = providedSource ?: if (isLockScreenVisible) {
-                    cachedLockSource ?: LiveWallpaperState.getLockWallpaper(this@WallFlipLiveWallpaperService)
-                } else {
-                    cachedDesktopSource ?: LiveWallpaperState.getDesktopWallpaper(this@WallFlipLiveWallpaperService)
-                }
-
+                val source = resolvedSource
                 if (source == null) {
                     Log.w(TAG, "loadAndDrawWallpaper: No wallpaper source, will draw placeholder")
                     return@withContext null
@@ -352,164 +531,304 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                 }
 
                 val oldBitmap = lastDrawnBitmap
-                val canAnimate = oldBitmap != null && !oldBitmap.isRecycled && 
+                val canAnimate = !skipTransitionOnNextDraw &&
+                               oldBitmap != null && !oldBitmap.isRecycled &&
                                oldBitmap != bitmap && bitmap != null && isVisible
+                skipTransitionOnNextDraw = false
 
-                if (canAnimate) {
-                    try {
-                        Log.d(TAG, "loadAndDrawWallpaper: Starting transition animation from $oldBitmap to $bitmap")
-                        animateTransition(oldBitmap!!, bitmap!!)
-                        Log.d(TAG, "loadAndDrawWallpaper: Transition animation completed")
-                    } catch (e: Exception) {
-                        Log.e(TAG, "loadAndDrawWallpaper: Animation failed, falling back to instant draw", e)
+                if (bitmap == null) {
+                    val fallback = lastDrawnBitmap
+                    // 视频壁纸不绘制静态帧，Surface 保留硬件解码器最后一帧
+                    val isVideoSource = resolvedSource.isPlayableVideoWallpaper()
+                    if (!isVideoSource) {
+                        if (fallback != null && !fallback.isRecycled) {
+                            Log.d(TAG, "loadAndDrawWallpaper: No new bitmap, redrawing last frame")
+                            drawSingleFrame(fallback)
+                        } else {
+                            drawSingleFrame(null)
+                        }
+                    }
+                    return@withContext
+                }
+
+                // 视频壁纸：跳过静态帧绘制，由 playVideoWithCodec 负责渲染
+                val isVideoWallpaper = resolvedSource.isPlayableVideoWallpaper()
+
+                if (isVideoWallpaper) {
+                    Log.d(TAG, "loadAndDrawWallpaper: Video wallpaper, skipping static draw")
+                } else {
+                    // 非视频源：先释放视频播放器（若有），再通过 GL 绘制静态帧
+                    videoGlPlayer?.release()
+                    videoGlPlayer = null
+                    if (canAnimate) {
+                        try {
+                            Log.d(TAG, "loadAndDrawWallpaper: Starting transition animation from $oldBitmap to $bitmap")
+                            animateTransition(oldBitmap!!, bitmap!!)
+                            Log.d(TAG, "loadAndDrawWallpaper: Transition animation completed")
+                        } catch (e: Exception) {
+                            Log.e(TAG, "loadAndDrawWallpaper: Animation failed, falling back to instant draw", e)
+                            drawSingleFrame(bitmap)
+                        }
+                    } else {
+                        Log.d(TAG, "loadAndDrawWallpaper: Instant draw (no animation needed or not visible). isVisible=$isVisible, hasOld=${oldBitmap != null}")
                         drawSingleFrame(bitmap)
                     }
-                } else {
-                    Log.d(TAG, "loadAndDrawWallpaper: Instant draw (no animation needed or not visible). isVisible=$isVisible, hasOld=${oldBitmap != null}")
-                    drawSingleFrame(bitmap)
                 }
 
                 if (bitmap != null) {
-                    lastDrawnSource = providedSource ?: withContext(Dispatchers.IO) {
-                        if (isLockScreenVisible) {
-                            cachedLockSource
-                                ?: LiveWallpaperState.getLockWallpaper(this@WallFlipLiveWallpaperService)
-                        } else {
-                            cachedDesktopSource
-                                ?: LiveWallpaperState.getDesktopWallpaper(this@WallFlipLiveWallpaperService)
-                        }
-                    }
+                    lastDrawnSource = resolvedSource
                     lastDrawnBitmap = bitmap
                     hasDrawnSuccessfully = true
                     Log.d(TAG, "loadAndDrawWallpaper: Updated last drawn state")
+
+                    // Try live photo / video playback after drawing static frame
+                    when (resolvedSource) {
+                        is WallpaperSource.LocalImage -> {
+                            if (playLivePhoto || resolvedSource.isPlayableVideoWallpaper()) {
+                                triggerLivePhotoPlayback(resolvedSource, bitmap)
+                            }
+                        }
+                        else -> Unit
+                    }
                 }
+            }
+        }
+
+        private suspend fun triggerLivePhotoPlayback(source: WallpaperSource?, staticBitmap: Bitmap?) {
+            if (source !is WallpaperSource.LocalImage) return
+            if (!source.livePhotoEnabled) return
+            if (source.livePhotoVideoFileName == null) return
+
+            val videoPath = java.io.File(filesDir, "live_photos/${source.livePhotoVideoFileName}")
+            if (!videoPath.exists() || videoPath.length() == 0L) {
+                Log.w(TAG, "triggerLivePhotoPlayback: Video file not found or empty")
+                return
+            }
+
+            val oldJob = livePhotoJob
+            oldJob?.cancel()
+            oldJob?.join()
+            currentCoroutineContext().ensureActive()
+
+            if (source.isVideoWallpaper) {
+                playVideoWithCodec(source, videoPath, staticBitmap)
+            } else {
+                playLivePhotoWithDecoder(source, videoPath, staticBitmap)
+            }
+        }
+
+        private fun playVideoWithCodec(
+            source: WallpaperSource.LocalImage,
+            videoPath: java.io.File,
+            staticBitmap: Bitmap?
+        ) {
+            Log.i(TAG, "playVideoWithCodec: START ${videoPath.name}")
+            isVideoPlaying = true
+            currentStaticBitmap = staticBitmap
+
+            // 释放上一个 GPU 播放器（若有），避免两个 EGL 抢占同一 Surface
+            videoGlPlayer?.release()
+            videoGlPlayer = null
+
+            val gt = glThread ?: run {
+                Log.e(TAG, "playVideoWithCodec: GL thread not available")
+                isVideoPlaying = false
+                return
+            }
+
+            lateinit var thisJob: kotlinx.coroutines.Job
+            thisJob = scope.launch {
+                val surfaceFrame = surfaceHolder.surfaceFrame
+                val surfW = surfaceFrame.width().takeIf { it > 0 } ?: 1080
+                val surfH = surfaceFrame.height().takeIf { it > 0 } ?: 1920
+                // 根据屏幕方向选择 transform（与图片渲染逻辑保持一致）
+                val isPortrait = surfH >= surfW
+                val videoTransform = if (isPortrait) source.portraitTransform else source.landscapeTransform
+
+                val player = VideoGlPlayer()
+                videoGlPlayer = player
+                try {
+                    // 用可取消挂起把「自管理线程的 GPU 播放器」桥接到协程生命周期：
+                    // livePhotoJob 被 cancel 时 → invokeOnCancellation → player.release()（停线程）
+                    suspendCancellableCoroutine<Unit> { cont ->
+                        cont.invokeOnCancellation { player.release() }
+                        player.start(
+                            glThread = gt,
+                            videoFile = videoPath,
+                            targetW = surfW,
+                            targetH = surfH,
+                            transform = videoTransform,
+                            onCompleted = {
+                                if (cont.isActive) cont.resume(Unit)
+                            }
+                        )
+                    }
+                    // 正常 EOS：保持 player 不释放（EGL 定格最后一帧），仅翻标志
+                    if (livePhotoJob === thisJob) {
+                        Log.i(TAG, "playVideoWithCodec: COMPLETED, frozen last frame")
+                        isVideoPlaying = false
+                        currentStaticBitmap = null
+                        isFinishingLockPhotoOnDesktop = false
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    Log.d(TAG, "playVideoWithCodec: CANCELLED")
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "playVideoWithCodec: ERROR", e)
+                    player.release()
+                    if (videoGlPlayer === player) videoGlPlayer = null
+                    if (livePhotoJob === thisJob) {
+                        isVideoPlaying = false
+                        currentStaticBitmap = null
+                        isFinishingLockPhotoOnDesktop = false
+                    }
+                }
+            }
+            livePhotoJob = thisJob
+        }
+
+        private fun releaseMediaPlayer() {
+            try {
+                mediaPlayer?.stop()
+            } catch (_: Exception) {}
+            try {
+                mediaPlayer?.release()
+            } catch (_: Exception) {}
+            mediaPlayer = null
+        }
+
+        private fun extractLastFrame(videoPath: java.io.File): Bitmap? {
+            return try {
+                android.media.MediaMetadataRetriever().use { r ->
+                    r.setDataSource(videoPath.absolutePath)
+                    val durMs = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
+                    val frameUs = (durMs - 50L).coerceAtLeast(0L) * 1000L
+                    r.getFrameAtTime(frameUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "extractLastFrame: Failed", e)
+                null
+            }
+        }
+
+        private suspend fun playLivePhotoWithDecoder(
+            source: WallpaperSource.LocalImage,
+            videoPath: java.io.File,
+            staticBitmap: Bitmap?
+        ) {
+            Log.i(TAG, "playLivePhotoWithDecoder: Starting, isLockScreenVisible=$isLockScreenVisible")
+            isVideoPlaying = true
+            currentStaticBitmap = staticBitmap
+
+            val surfaceFrame = surfaceHolder.surfaceFrame
+            val targetWidth = surfaceFrame.width().takeIf { it > 0 } ?: 1080
+            val targetHeight = surfaceFrame.height().takeIf { it > 0 } ?: 1920
+            val isPortrait = targetHeight >= targetWidth
+            val videoTransform = if (isPortrait) source.portraitTransform else source.landscapeTransform
+
+            lateinit var thisJob: kotlinx.coroutines.Job
+            thisJob = scope.launch {
+                try {
+                    LivePhotoDecoder.play(
+                        videoFile = videoPath,
+                        targetWidth = targetWidth,
+                        targetHeight = targetHeight,
+                        fadeOut = true,
+                        maxFrames = 90,
+                        drawFrame = { frameBitmap, alpha ->
+                            if (isVideoPlaying && coroutineContext.isActive) {
+                                drawVideoFrame(frameBitmap, alpha, videoTransform, targetWidth, targetHeight)
+                            }
+                        },
+                        onCompleted = { _ ->
+                            Log.d(TAG, "LivePhotoDecoder: Playback completed")
+                            scope.launch(Dispatchers.Main) {
+                                if (livePhotoJob !== thisJob) return@launch
+                                isVideoPlaying = false
+                                currentStaticBitmap = null
+                                isFinishingLockPhotoOnDesktop = false
+                                startRenderForCurrentSurface(playLivePhoto = false)
+                            }
+                        }
+                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "LivePhotoDecoder: Error - ${e.message}", e)
+                    scope.launch(Dispatchers.Main) {
+                        if (livePhotoJob !== thisJob) return@launch
+                        isVideoPlaying = false
+                        currentStaticBitmap = null
+                        isFinishingLockPhotoOnDesktop = false
+                    }
+                }
+            }
+            livePhotoJob = thisJob
+        }
+
+        private fun stopVideoPlayback() {
+            releaseMediaPlayer()
+            videoGlPlayer?.release()
+            videoGlPlayer = null
+            livePhotoJob?.cancel()
+            livePhotoJob = null
+            isVideoPlaying = false
+            currentStaticBitmap = null
+            isFinishingLockPhotoOnDesktop = false
+        }
+
+        /**
+         * Draw a LivePhoto frame (raw video frame + raw static bitmap) through the GL thread.
+         * Both bitmaps are raw decoder/source sizes, so the real WallpaperTransform IS applied here.
+         */
+        private fun drawVideoFrame(
+            bitmap: Bitmap,
+            alpha: Float = 1f,
+            transform: com.xz.wallflip.data.model.WallpaperTransform = com.xz.wallflip.data.model.WallpaperTransform.Default,
+            targetWidth: Int = 1080,
+            targetHeight: Int = 1920
+        ) {
+            if (!isVideoPlaying) return
+            val gt = glThread ?: return
+            if (!gt.isReady) return
+            gt.postAndWait {
+                gt.drawLivePhotoFrame(bitmap, alpha, currentStaticBitmap, transform)
             }
         }
 
         private suspend fun drawSingleFrame(bitmap: Bitmap?) {
-            var retryCount = 0
-            val maxRetries = 3
-
-            while (retryCount < maxRetries) {
-                val holder = surfaceHolder
-                var canvas: Canvas? = null
-
-                try {
-                    canvas = holder.lockCanvas()
-                    if (canvas == null) {
-                        retryCount++
-                        kotlinx.coroutines.delay(100)
-                        continue
-                    }
-
-                    if (bitmap != null) {
-                        drawBitmapToCanvas(canvas, bitmap)
-                    } else {
-                        drawPlaceholder(canvas)
-                    }
-                    return
-                } catch (e: Exception) {
-                    Log.e(TAG, "drawSingleFrame: Failed to draw, retry $retryCount/$maxRetries", e)
-                    retryCount++
-                    kotlinx.coroutines.delay(100)
-                } finally {
-                    canvas?.let {
-                        try {
-                            holder.unlockCanvasAndPost(it)
-                        } catch (e: Exception) {
-                            Log.e(TAG, "drawSingleFrame: Failed to unlock canvas", e)
-                        }
-                    }
+            if (isVideoPlaying) {
+                Log.d(TAG, "drawSingleFrame: Skipping - video playing")
+                return
+            }
+            val gt = glThread ?: return
+            if (bitmap == null || bitmap.isRecycled) {
+                gt.clearAndSwap()
+                return
+            }
+            suspendCancellableCoroutine<Unit> { cont ->
+                gt.drawImage(bitmap, bitmap.width, bitmap.height, com.xz.wallflip.data.model.WallpaperTransform.Default) {
+                    if (cont.isActive) cont.resume(Unit)
                 }
             }
         }
 
-        private suspend fun animateTransition(oldBitmap: Bitmap, newBitmap: Bitmap) = suspendCancellableCoroutine<Unit> { continuation ->
-            val holder = surfaceHolder
-            val canvasWidth = holder.surfaceFrame.width().toFloat()
-            val canvasHeight = holder.surfaceFrame.height().toFloat()
-
-            if (canvasWidth <= 0 || canvasHeight <= 0) {
-                if (continuation.isActive) continuation.resume(Unit)
-                return@suspendCancellableCoroutine
+        private suspend fun animateTransition(oldBitmap: Bitmap, newBitmap: Bitmap) {
+            val gt = glThread ?: return
+            suspendCancellableCoroutine<Unit> { cont ->
+                gt.crossfade(
+                    oldBitmap = oldBitmap, oldSrcW = oldBitmap.width, oldSrcH = oldBitmap.height,
+                    oldTransform = com.xz.wallflip.data.model.WallpaperTransform.Default,
+                    newBitmap = newBitmap, newSrcW = newBitmap.width, newSrcH = newBitmap.height,
+                    newTransform = com.xz.wallflip.data.model.WallpaperTransform.Default,
+                    durationMs = 400L,
+                    onDone = { if (cont.isActive) cont.resume(Unit) }
+                )
             }
-
-            // 预先计算位置，避免在循环中计算
-            val oldRect = calculateFitRect(canvasWidth, canvasHeight, oldBitmap.width.toFloat(), oldBitmap.height.toFloat())
-            val newRect = calculateFitRect(canvasWidth, canvasHeight, newBitmap.width.toFloat(), newBitmap.height.toFloat())
-
-            val animator = android.animation.ValueAnimator.ofInt(0, 255)
-            animator.duration = 1000L // 延长到 1s，方便观察
-            animator.interpolator = android.view.animation.DecelerateInterpolator()
-
-            animator.addUpdateListener { anim ->
-                val alpha = anim.animatedValue as Int
-                if (alpha % 50 == 0) Log.v(TAG, "animateTransition: alpha=$alpha")
-                var canvas: Canvas? = null
-                try {
-                    // 对于 Live Wallpaper，lockCanvas 更加可靠
-                    canvas = holder.lockCanvas()
-
-                    if (canvas != null) {
-                        // 1. 清底
-                        canvas.drawColor(Color.BLACK)
-
-                        // 2. 画旧图 (不透明)
-                        sharedPaint.alpha = 255
-                        canvas.drawBitmap(oldBitmap, null, oldRect, sharedPaint)
-
-                        // 3. 画新图 (渐变)
-                        sharedPaint.alpha = alpha
-                        canvas.drawBitmap(newBitmap, null, newRect, sharedPaint)
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "animateTransition: Failed to draw frame", e)
-                } finally {
-                    canvas?.let {
-                        try {
-                            holder.unlockCanvasAndPost(it)
-                        } catch (e: Exception) {
-                            // ignore
-                        }
-                    }
-                }
-            }
-
-            animator.addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (continuation.isActive) continuation.resume(Unit)
-                }
-            })
-
-            continuation.invokeOnCancellation {
-                animator.cancel()
-            }
-
-            animator.start()
         }
 
-        private fun calculateFitRect(canvasWidth: Float, canvasHeight: Float, bitmapWidth: Float, bitmapHeight: Float): RectF {
-            val scale = maxOf(canvasWidth / bitmapWidth, canvasHeight / bitmapHeight)
-            val scaledWidth = bitmapWidth * scale
-            val scaledHeight = bitmapHeight * scale
-            val left = (canvasWidth - scaledWidth) / 2
-            val top = (canvasHeight - scaledHeight) / 2
-            return RectF(left, top, left + scaledWidth, top + scaledHeight)
-        }
-
-        private fun drawBitmapToCanvas(canvas: Canvas, bitmap: Bitmap, clearBackground: Boolean = true, alpha: Int = 255) {
-            if (clearBackground) {
-                canvas.drawColor(Color.BLACK)
-            }
-            sharedPaint.alpha = alpha
-
-            val canvasWidth = canvas.width.toFloat()
-            val canvasHeight = canvas.height.toFloat()
-            val rect = calculateFitRect(canvasWidth, canvasHeight, bitmap.width.toFloat(), bitmap.height.toFloat())
-
-            canvas.drawBitmap(bitmap, null, rect, sharedPaint)
-        }
         private suspend fun drawCachedBitmap() {
+            if (isVideoPlaying) return
             withContext(Dispatchers.Main) {
                 val bitmap = lastDrawnBitmap ?: return@withContext
                 if (bitmap.isRecycled) {
@@ -698,33 +1017,6 @@ class WallFlipLiveWallpaperService : WallpaperService() {
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.parseColor("#1A1A1A"))
             return bitmap
-        }
-
-        private fun drawPlaceholder(canvas: Canvas) {
-            Log.d(TAG, "drawPlaceholder: Drawing placeholder")
-
-            // 绘制渐变背景
-            canvas.drawColor(Color.parseColor("#1A1A1A"))
-
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textAlign = Paint.Align.CENTER
-                alpha = 180
-            }
-
-            val centerX = canvas.width / 2f
-            val centerY = canvas.height / 2f
-
-            // 绘制应用名称
-            paint.textSize = 72f
-            canvas.drawText("WallFlip", centerX, centerY - 40, paint)
-
-            // 绘制提示信息
-            paint.textSize = 36f
-            paint.alpha = 120
-            canvas.drawText("Live Wallpaper", centerX, centerY + 40, paint)
-            canvas.drawText("在应用中创建规则后", centerX, centerY + 100, paint)
-            canvas.drawText("壁纸将自动显示在这里", centerX, centerY + 150, paint)
         }
     }
 }
