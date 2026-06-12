@@ -29,10 +29,11 @@ fun NavSharedElement(
     val isHidden = sharedState.hiddenElementKeys.contains(key)
     val alpha = if (isHidden) 0f else 1f
 
+    sharedState.registerSharedElement(key, content)
+
     DisposableEffect(key) {
-        sharedState.registerSharedElement(key, content)
-        onDispose { 
-            sharedState.unregisterSharedElement(key) 
+        onDispose {
+            sharedState.unregisterSharedElement(key)
         }
     }
     

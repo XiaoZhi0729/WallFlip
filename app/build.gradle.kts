@@ -8,6 +8,7 @@ plugins {
 android {
     namespace = "com.xz.wallflip"
     compileSdk = 37
+    ndkVersion = "30.0.14904198"
 
     val releaseStoreFile = providers.environmentVariable("WALLFLIP_RELEASE_STORE_FILE").orNull
     val releaseStorePassword = providers.environmentVariable("WALLFLIP_RELEASE_STORE_PASSWORD").orNull
@@ -35,18 +36,24 @@ android {
         applicationId = "com.xz.wallflip"
         minSdk = 33
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.6.0-beta"
+        versionCode = 9
+        versionName = "0.9.0-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += setOf("zh", "zh-rCN", "en")
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
     }
 
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a")
+            include("arm64-v8a")
             isUniversalApk = false
         }
     }

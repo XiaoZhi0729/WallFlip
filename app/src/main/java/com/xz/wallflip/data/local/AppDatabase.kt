@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [RuleEntity::class],
-    version = 10,
+    version = 16,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -154,6 +154,90 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // === 浅色·锁屏 ===
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayLockWallpaperLivePhotoVideoFileName TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayLockWallpaperLivePhotoEnabled INTEGER NOT NULL DEFAULT 0")
+                // === 浅色·桌面 ===
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperLivePhotoVideoFileName TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperLivePhotoEnabled INTEGER NOT NULL DEFAULT 0")
+                // === 深色·锁屏 ===
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightLockWallpaperLivePhotoVideoFileName TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightLockWallpaperLivePhotoEnabled INTEGER NOT NULL DEFAULT 0")
+                // === 深色·桌面 ===
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperLivePhotoVideoFileName TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperLivePhotoEnabled INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayLockWallpaperVideoFirstFrameUri TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayLockWallpaperVideoDurationMs INTEGER")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperVideoFirstFrameUri TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperVideoDurationMs INTEGER")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightLockWallpaperVideoFirstFrameUri TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightLockWallpaperVideoDurationMs INTEGER")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperVideoFirstFrameUri TEXT")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperVideoDurationMs INTEGER")
+            }
+        }
+
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE rules DROP COLUMN dayLockWallpaperVideoFirstFrameUri")
+                db.execSQL("ALTER TABLE rules DROP COLUMN dayLockWallpaperVideoDurationMs")
+                db.execSQL("ALTER TABLE rules DROP COLUMN dayDesktopWallpaperVideoFirstFrameUri")
+                db.execSQL("ALTER TABLE rules DROP COLUMN dayDesktopWallpaperVideoDurationMs")
+                db.execSQL("ALTER TABLE rules DROP COLUMN nightLockWallpaperVideoFirstFrameUri")
+                db.execSQL("ALTER TABLE rules DROP COLUMN nightLockWallpaperVideoDurationMs")
+                db.execSQL("ALTER TABLE rules DROP COLUMN nightDesktopWallpaperVideoFirstFrameUri")
+                db.execSQL("ALTER TABLE rules DROP COLUMN nightDesktopWallpaperVideoDurationMs")
+                // 将 video 类型重置为纯黑色，避免旧数据导致解析失败
+                db.execSQL("UPDATE rules SET dayLockWallpaperType = 'color', dayLockWallpaperColor = -16777216 WHERE dayLockWallpaperType = 'video'")
+                db.execSQL("UPDATE rules SET dayDesktopWallpaperType = NULL WHERE dayDesktopWallpaperType = 'video'")
+                db.execSQL("UPDATE rules SET nightLockWallpaperType = NULL WHERE nightLockWallpaperType = 'video'")
+                db.execSQL("UPDATE rules SET nightDesktopWallpaperType = NULL WHERE nightDesktopWallpaperType = 'video'")
+            }
+        }
+
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 修复已跑过 12→13 迁移但 type 列仍为 "video" 的旧设备
+                db.execSQL("UPDATE rules SET dayLockWallpaperType = 'color', dayLockWallpaperColor = -16777216 WHERE dayLockWallpaperType = 'video'")
+                db.execSQL("UPDATE rules SET dayDesktopWallpaperType = NULL WHERE dayDesktopWallpaperType = 'video'")
+                db.execSQL("UPDATE rules SET nightLockWallpaperType = NULL WHERE nightLockWallpaperType = 'video'")
+                db.execSQL("UPDATE rules SET nightDesktopWallpaperType = NULL WHERE nightDesktopWallpaperType = 'video'")
+            }
+        }
+
+        private val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayLockWallpaperImageWidth INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayLockWallpaperImageHeight INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperImageWidth INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperImageHeight INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightLockWallpaperImageWidth INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightLockWallpaperImageHeight INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperImageWidth INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperImageHeight INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayLockWallpaperIsVideoWallpaper INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayLockWallpaperSlowMotionMode TEXT NOT NULL DEFAULT 'BLEND'")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperIsVideoWallpaper INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rules ADD COLUMN dayDesktopWallpaperSlowMotionMode TEXT NOT NULL DEFAULT 'BLEND'")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightLockWallpaperIsVideoWallpaper INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightLockWallpaperSlowMotionMode TEXT NOT NULL DEFAULT 'BLEND'")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperIsVideoWallpaper INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE rules ADD COLUMN nightDesktopWallpaperSlowMotionMode TEXT NOT NULL DEFAULT 'BLEND'")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -161,7 +245,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "wallflip_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
                     .build()
                 INSTANCE = instance
                 instance

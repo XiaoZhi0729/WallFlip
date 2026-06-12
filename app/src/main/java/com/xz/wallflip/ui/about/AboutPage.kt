@@ -104,13 +104,7 @@ fun AboutPage(
     val lazyListState = rememberLazyListState()
     val textureState = rememberAboutTextureState()
     var logoHeightPx by remember { mutableIntStateOf(0) }
-    var hasUpdate by remember { mutableStateOf(prefs.hasUpdateAvailable) }
-
-    LaunchedEffect(Unit) {
-        val result = com.xz.wallflip.update.UpdateChecker.check(com.xz.wallflip.BuildConfig.VERSION_CODE) is com.xz.wallflip.update.CheckResult.HasUpdate
-        prefs.hasUpdateAvailable = result
-        hasUpdate = result
-    }
+    val hasUpdate = prefs.hasUpdateAvailable
 
     val scrollProgress by remember {
         derivedStateOf {

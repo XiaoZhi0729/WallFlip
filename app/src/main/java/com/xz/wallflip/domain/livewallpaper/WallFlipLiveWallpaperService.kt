@@ -117,6 +117,9 @@ class WallFlipLiveWallpaperService : WallpaperService() {
         @Volatile private var currentStaticBitmap: Bitmap? = null
         @Volatile private var isLockScreenVisible = false
         @Volatile private var isFinishingLockPhotoOnDesktop: Boolean = false
+        // 标识本次亮屏已由 onVisibilityChanged(true)（同步、必达）接管渲染+播放，
+        // SCREEN_ON 广播（异步后到）据此跳过重复渲染，避免 cancel 正在播放的视频再重画尾帧封面。
+        @Volatile private var wakeHandledByVisibility = false
         @Volatile private var cachedLockSource: WallpaperSource? = null
         @Volatile private var cachedDesktopSource: WallpaperSource? = null
 
@@ -270,8 +273,13 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                         isLockScreenVisible = km.isKeyguardLocked
                         // 实况只在锁屏 surface 播放；合并/旧设备回退 keyguard
                         val playLivePhoto = lockSurface ?: isLockScreenVisible
-                        Log.d(TAG, "[$engineId f=${flagsStr()}] screenStateReceiver: SCREEN_ON -> isLocked=$isLockScreenVisible, lockSurface=$lockSurface, playLivePhoto=$playLivePhoto")
-                        startRenderForCurrentSurface(playLivePhoto = playLivePhoto)
+                        Log.d(TAG, "[$engineId f=${flagsStr()}] screenStateReceiver: SCREEN_ON -> isLocked=$isLockScreenVisible, lockSurface=$lockSurface, playLivePhoto=$playLivePhoto, wakeHandledByVisibility=$wakeHandledByVisibility")
+                        // onVisibilityChanged(true) 同步回调必早于本广播到达，已接管本次亮屏的渲染+播放。
+                        // 此时不重复渲染，否则会 cancel 正在播放的视频并重画尾帧封面 → 重播，造成闪烁。
+                        // visibility 未接管的边缘场景（wakeHandledByVisibility=false）下仍兜底渲染。
+                        if (!wakeHandledByVisibility) {
+                            startRenderForCurrentSurface(playLivePhoto = playLivePhoto)
+                        }
                         // ColorOS 解锁时不发 USER_PRESENT / onVisibilityChanged，
                         // 轮询 keyguard 状态来补偿缺失的解锁信号
                         if (isLockScreenVisible) {
@@ -362,6 +370,7 @@ class WallFlipLiveWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             Log.d(TAG, "[$engineId f=${flagsStr()}] onVisibilityChanged: visible=$visible")
             if (!visible) {
+                wakeHandledByVisibility = false
                 if (!isFinishingLockPhotoOnDesktop) {
                     val jobToWait = livePhotoJob
                     activeJob?.cancel()
@@ -376,10 +385,8 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                 }
             }
             if (visible) {
-                // 设置标志跳过下次绘制的过渡动画，但保留 lastDrawnBitmap 引用供快速重绘使用。
-                // 原来用 lastDrawnBitmap = null 防止亮屏时触发 1000ms 渐变，
-                // 但这导致快速重绘路径永远无法命中，每次亮屏都走完整 IO 加载。
                 skipTransitionOnNextDraw = true
+                wakeHandledByVisibility = true
 
                 // 实时查询 KeyguardManager，不依赖广播中缓存的旧值
                 // 广播投递是异步的，onVisibilityChanged 作为同步回调总是先到达，
@@ -394,7 +401,7 @@ class WallFlipLiveWallpaperService : WallpaperService() {
 
                 if (isPreview || !hasDrawnSuccessfully || surfaceSwitched) {
                     Log.d(TAG, "onVisibilityChanged: Full load (preview=$isPreview, first=${!hasDrawnSuccessfully}, switched=$surfaceSwitched)")
-                    startRenderForCurrentSurface()
+                    startRenderForCurrentSurface(playLivePhoto = nowLock)
                     return
                 }
 
@@ -428,14 +435,20 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                     if (cachedBitmap != null && !cachedBitmap.isRecycled) {
                         Log.d(TAG, "[$engineId f=${flagsStr()}] onVisibilityChanged: Cache hit, instant draw (isLock=$isLock, isVideo=$isVideoSource)")
                         skipTransitionOnNextDraw = false
-                        if (!isVideoSource) {
-                            // 非视频壁纸才绘制静态帧，视频壁纸由 playVideoWithCodec 负责
+                        // 规则是否变化：切换规则时 loadAndDrawWallpaper 在 hidden 下跳过绘制，
+                        // 不更新 lastDrawnSource，所以返回桌面时 source 不一致标识「新规则首次渲染」。
+                        val sourceChanged = lastDrawnSource != currentSource
+                        // 非视频源始终画静态帧；视频源仅在规则切换后首返时画封面占位（防灰屏），
+                        // 从应用返回（source 未变）跳过绘制，保持视频定格的最后一帧。
+                        if (!isVideoSource || sourceChanged) {
                             drawSingleFrame(cachedBitmap)
                         }
                         lastDrawnSource = currentSource
                         lastDrawnBitmap = cachedBitmap
                         hasDrawnSuccessfully = true
-                        if (isLock || currentSource.isPlayableVideoWallpaper()) {
+                        // 锁屏 LivePhoto 每次可见都重播；桌面视频壁纸仅在规则切换后首次返回时播放一次
+                        // （source 变化），从应用返回桌面（source 未变）不重播，保持定格最后一帧。
+                        if (isLock || (isVideoSource && sourceChanged)) {
                             triggerLivePhotoPlayback(currentSource, cachedBitmap)
                         }
                     } else {
@@ -551,11 +564,13 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                     return@withContext
                 }
 
-                // 视频壁纸：跳过静态帧绘制，由 playVideoWithCodec 负责渲染
                 val isVideoWallpaper = resolvedSource.isPlayableVideoWallpaper()
 
                 if (isVideoWallpaper) {
-                    Log.d(TAG, "loadAndDrawWallpaper: Video wallpaper, skipping static draw")
+                    // 视频壁纸：先画一帧静态封面占位（防止解码器首帧到达前灰屏），
+                    // 再由 triggerLivePhotoPlayback → playVideoWithCodec 启动视频覆盖。
+                    Log.d(TAG, "loadAndDrawWallpaper: Video wallpaper, drawing cover frame first")
+                    drawSingleFrame(bitmap)
                 } else {
                     // 非视频源：先释放视频播放器（若有），再通过 GL 绘制静态帧
                     videoGlPlayer?.release()

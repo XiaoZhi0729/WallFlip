@@ -3,6 +3,7 @@ package com.xz.wallflip.ui.editor
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.xz.wallflip.data.model.SlowMotionMode
 import com.xz.wallflip.data.model.WallpaperMode
 import com.xz.wallflip.data.model.WallpaperSource
 import com.xz.wallflip.data.model.WallpaperTransform
@@ -41,10 +42,19 @@ class WallpaperDualCropViewModel(
     ) : this(null, null, null, mode, draftRuleViewModel)
 
     data class PageEditState(
+        val source: WallpaperSource?,
         val uri: Uri?,
         val portraitTransform: WallpaperTransform,
-        val landscapeTransform: WallpaperTransform
+        val landscapeTransform: WallpaperTransform,
+        val livePhotoVideoFileName: String? = null,
+        val livePhotoEnabled: Boolean = false,
+        val imageWidth: Int = 0,
+        val imageHeight: Int = 0,
+        val isVideoWallpaper: Boolean = false,
+        val slowMotionMode: SlowMotionMode = SlowMotionMode.OPTICAL_FLOW,
     ) {
+        val previewUri: Uri? get() = uri
+
         fun transformFor(target: WallpaperCropTarget): WallpaperTransform {
             return when (target) {
                 WallpaperCropTarget.Portrait -> portraitTransform
@@ -72,12 +82,12 @@ class WallpaperDualCropViewModel(
     }
 
     private val _lockEditState = MutableStateFlow(
-        PageEditState(uri = null, portraitTransform = WallpaperTransform.Default, landscapeTransform = WallpaperTransform.Default)
+        PageEditState(source = null, uri = null, portraitTransform = WallpaperTransform.Default, landscapeTransform = WallpaperTransform.Default)
     )
     val lockEditState: StateFlow<PageEditState> = _lockEditState.asStateFlow()
 
     private val _desktopEditState = MutableStateFlow(
-        PageEditState(uri = null, portraitTransform = WallpaperTransform.Default, landscapeTransform = WallpaperTransform.Default)
+        PageEditState(source = null, uri = null, portraitTransform = WallpaperTransform.Default, landscapeTransform = WallpaperTransform.Default)
     )
     val desktopEditState: StateFlow<PageEditState> = _desktopEditState.asStateFlow()
 
@@ -92,14 +102,20 @@ class WallpaperDualCropViewModel(
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
 
+    private var initialLockEditState: PageEditState? = null
+    private var initialDesktopEditState: PageEditState? = null
+    private var initialDesktopSourceMode: DesktopSourceMode? = null
+
     init {
-        viewModelScope.launch {
-            val draft = draftRuleViewModel
-            if (draft != null) {
-                val lockSource = draft.getLockWallpaper(mode)
-                val desktopSource = draft.getDesktopWallpaper(mode)
-                loadFromSources(lockSource, desktopSource)
-            } else if (ruleId != null) {
+        val draft = draftRuleViewModel
+        if (draft != null) {
+            // 从 RuleEditorScreen 进入时数据已在内存中，同步加载，首帧即可显示壁纸
+            val lockSource = draft.getLockWallpaper(mode)
+            val desktopSource = draft.getDesktopWallpaper(mode)
+            loadFromSources(lockSource, desktopSource)
+            _isInitialized.value = true
+        } else if (ruleId != null) {
+            viewModelScope.launch {
                 repository?.getRuleById(ruleId)?.let { rule ->
                     val lockSource: WallpaperSource? = when (mode) {
                         WallpaperMode.DAY -> rule.dayLockWallpaper
@@ -111,46 +127,60 @@ class WallpaperDualCropViewModel(
                     }
                     loadFromSources(lockSource, desktopSource)
                 }
+                _isInitialized.value = true
             }
+        } else {
             _isInitialized.value = true
         }
     }
 
     private fun loadFromSources(lockSource: WallpaperSource?, desktopSource: WallpaperSource?) {
-        val lockImg = lockSource as? WallpaperSource.LocalImage
-        val desktopImg = desktopSource as? WallpaperSource.LocalImage
+        val lockState = lockSource?.toPageEditState()
+        val desktopState = desktopSource?.toPageEditState()
 
-        lockImg?.let { img ->
-            _lockEditState.value = PageEditState(
-                uri = img.uri,
-                portraitTransform = img.portraitTransform.copy(scale = img.portraitTransform.scale.coerceAtLeast(1f)),
-                landscapeTransform = img.landscapeTransform.copy(scale = img.landscapeTransform.scale.coerceAtLeast(1f))
-            )
-        }
+        lockState?.let { _lockEditState.value = it }
 
-        if (desktopImg != null && lockImg != null && desktopImg == lockImg) {
+        if (desktopState != null && lockState != null && desktopSource == lockSource) {
             _desktopEditState.value = _lockEditState.value.copy()
             _desktopSourceMode.value = DesktopSourceMode.FollowLock
-        } else if (desktopImg != null && lockImg != null && desktopImg.uri == lockImg.uri) {
-            _desktopEditState.value = PageEditState(
-                uri = desktopImg.uri,
-                portraitTransform = desktopImg.portraitTransform.copy(scale = desktopImg.portraitTransform.scale.coerceAtLeast(1f)),
-                landscapeTransform = desktopImg.landscapeTransform.copy(scale = desktopImg.landscapeTransform.scale.coerceAtLeast(1f))
-            )
+        } else if (desktopState != null && lockState != null && desktopState.uri == lockState.uri) {
+            _desktopEditState.value = desktopState
             _desktopSourceMode.value = DesktopSourceMode.FollowLock
             _followLockDirty.value = true
-        } else if (desktopImg != null) {
-            _desktopEditState.value = PageEditState(
-                uri = desktopImg.uri,
-                portraitTransform = desktopImg.portraitTransform.copy(scale = desktopImg.portraitTransform.scale.coerceAtLeast(1f)),
-                landscapeTransform = desktopImg.landscapeTransform.copy(scale = desktopImg.landscapeTransform.scale.coerceAtLeast(1f))
-            )
+        } else if (desktopState != null) {
+            _desktopEditState.value = desktopState
             _desktopSourceMode.value = DesktopSourceMode.Independent
             stashedIndependentState = _desktopEditState.value
         } else {
             _desktopEditState.value = _lockEditState.value.copy()
             _desktopSourceMode.value = DesktopSourceMode.FollowLock
         }
+
+        saveInitialState()
+    }
+
+    private fun saveInitialState() {
+        initialLockEditState = _lockEditState.value.copy()
+        initialDesktopEditState = _desktopEditState.value.copy()
+        initialDesktopSourceMode = _desktopSourceMode.value
+    }
+
+    fun syncTopIsLockToParent(isLock: Boolean) {
+        draftRuleViewModel?.let {
+            when (mode) {
+                WallpaperMode.DAY -> it.updateDayTopIsLock(isLock)
+                WallpaperMode.NIGHT -> it.updateNightTopIsLock(isLock)
+            }
+        }
+    }
+
+    fun hasChanges(): Boolean {
+        val initLock = initialLockEditState ?: return false
+        val initDesktop = initialDesktopEditState ?: return false
+        val initMode = initialDesktopSourceMode ?: return false
+        return _lockEditState.value != initLock ||
+            _desktopEditState.value != initDesktop ||
+            _desktopSourceMode.value != initMode
     }
 
     fun updateLockTransform(target: WallpaperCropTarget, transform: WallpaperTransform) {
@@ -212,11 +242,25 @@ class WallpaperDualCropViewModel(
         }
     }
 
-    fun replaceLockImage(uri: Uri) {
+    fun replaceLockImage(
+        uri: Uri,
+        livePhotoVideoFileName: String? = null,
+        imageWidth: Int = 0,
+        imageHeight: Int = 0,
+        isVideoWallpaper: Boolean = false,
+        slowMotionMode: SlowMotionMode = SlowMotionMode.OPTICAL_FLOW,
+    ) {
         val newState = _lockEditState.value.copy(
+            source = null,
             uri = uri,
             portraitTransform = WallpaperTransform(scale = 1f),
-            landscapeTransform = WallpaperTransform(scale = 1f)
+            landscapeTransform = WallpaperTransform(scale = 1f),
+            livePhotoVideoFileName = livePhotoVideoFileName,
+            livePhotoEnabled = livePhotoVideoFileName != null,
+            imageWidth = imageWidth,
+            imageHeight = imageHeight,
+            isVideoWallpaper = isVideoWallpaper,
+            slowMotionMode = slowMotionMode,
         )
         _lockEditState.value = newState
         if (_desktopSourceMode.value == DesktopSourceMode.FollowLock) {
@@ -224,25 +268,52 @@ class WallpaperDualCropViewModel(
             _followLockDirty.value = false
         } else if (_desktopEditState.value.uri == null) {
             _desktopEditState.value = _desktopEditState.value.copy(
+                source = null,
                 uri = uri,
                 portraitTransform = WallpaperTransform(scale = 1f),
-                landscapeTransform = WallpaperTransform(scale = 1f)
+                landscapeTransform = WallpaperTransform(scale = 1f),
+                livePhotoVideoFileName = livePhotoVideoFileName,
+                livePhotoEnabled = livePhotoVideoFileName != null,
+                imageWidth = imageWidth,
+                imageHeight = imageHeight,
+                isVideoWallpaper = isVideoWallpaper,
+                slowMotionMode = slowMotionMode,
             )
         }
     }
 
-    fun replaceDesktopImage(uri: Uri) {
+    fun toggleLockLivePhoto() {
+        _lockEditState.value = _lockEditState.value.copy(
+            livePhotoEnabled = !_lockEditState.value.livePhotoEnabled
+        )
+        syncDesktopIfFollowing()
+    }
+
+    fun toggleDesktopLivePhoto() {
+        _desktopEditState.value = _desktopEditState.value.copy(
+            livePhotoEnabled = !_desktopEditState.value.livePhotoEnabled
+        )
+        updateFollowLockDirty()
+    }
+
+    fun replaceDesktopImage(uri: Uri, imageWidth: Int = 0, imageHeight: Int = 0) {
         val newState = _desktopEditState.value.copy(
+            source = null,
             uri = uri,
             portraitTransform = WallpaperTransform(scale = 1f),
-            landscapeTransform = WallpaperTransform(scale = 1f)
+            landscapeTransform = WallpaperTransform(scale = 1f),
+            imageWidth = imageWidth,
+            imageHeight = imageHeight,
         )
         _desktopEditState.value = newState
         if (_lockEditState.value.uri == null) {
             _lockEditState.value = _lockEditState.value.copy(
+                source = null,
                 uri = uri,
                 portraitTransform = WallpaperTransform(scale = 1f),
-                landscapeTransform = WallpaperTransform(scale = 1f)
+                landscapeTransform = WallpaperTransform(scale = 1f),
+                imageWidth = imageWidth,
+                imageHeight = imageHeight,
             )
         }
     }
@@ -256,11 +327,25 @@ class WallpaperDualCropViewModel(
         _followLockDirty.value = false
     }
 
-    fun selectIndependentDesktop(uri: Uri) {
+    fun selectIndependentDesktop(
+        uri: Uri,
+        livePhotoVideoFileName: String? = null,
+        imageWidth: Int = 0,
+        imageHeight: Int = 0,
+        isVideoWallpaper: Boolean = false,
+        slowMotionMode: SlowMotionMode = SlowMotionMode.OPTICAL_FLOW,
+    ) {
         val newState = PageEditState(
+            source = null,
             uri = uri,
             portraitTransform = WallpaperTransform(scale = 1f),
-            landscapeTransform = WallpaperTransform(scale = 1f)
+            landscapeTransform = WallpaperTransform(scale = 1f),
+            livePhotoVideoFileName = livePhotoVideoFileName,
+            livePhotoEnabled = livePhotoVideoFileName != null,
+            imageWidth = imageWidth,
+            imageHeight = imageHeight,
+            isVideoWallpaper = isVideoWallpaper,
+            slowMotionMode = slowMotionMode,
         )
         _desktopEditState.value = newState
         stashedIndependentState = newState
@@ -291,6 +376,7 @@ class WallpaperDualCropViewModel(
     }
 
     fun getStashedIndependentUri(): Uri? = stashedIndependentState?.uri
+    fun getStashedIndependentPreviewUri(): Uri? = stashedIndependentState?.previewUri
 
     private fun updateFollowLockDirty() {
         if (_desktopSourceMode.value == DesktopSourceMode.FollowLock) {
@@ -309,18 +395,18 @@ class WallpaperDualCropViewModel(
             WallpaperMode.DAY -> "day"
             WallpaperMode.NIGHT -> "night"
         }
-        val lockImage = _lockEditState.value.toLocalImageWithCache(context, screenWidth, screenHeight, ruleId, "${slotPrefix}_lock")
-        val desktopImage = _desktopEditState.value.toLocalImageWithCache(context, screenWidth, screenHeight, ruleId, "${slotPrefix}_desktop")
+        val lockSource = _lockEditState.value.toWallpaperSourceWithCache(context, screenWidth, screenHeight, ruleId, "${slotPrefix}_lock")
+        val desktopSource = _desktopEditState.value.toWallpaperSourceWithCache(context, screenWidth, screenHeight, ruleId, "${slotPrefix}_desktop")
 
         draftRuleViewModel?.let { draft ->
             when (mode) {
                 WallpaperMode.DAY -> {
-                    lockImage?.let { draft.updateDayLockWallpaper(it) }
-                    desktopImage?.let { draft.updateDayDesktopWallpaper(it) }
+                    lockSource?.let { draft.updateDayLockWallpaper(it) }
+                    desktopSource?.let { draft.updateDayDesktopWallpaper(it) }
                 }
                 WallpaperMode.NIGHT -> {
-                    lockImage?.let { draft.updateNightLockWallpaper(it) }
-                    desktopImage?.let { draft.updateNightDesktopWallpaper(it) }
+                    lockSource?.let { draft.updateNightLockWallpaper(it) }
+                    desktopSource?.let { draft.updateNightDesktopWallpaper(it) }
                 }
             }
         }
@@ -331,12 +417,12 @@ class WallpaperDualCropViewModel(
         repository.getRuleById(ruleId)?.let { rule ->
             val updatedRule = when (mode) {
                 WallpaperMode.DAY -> rule.copy(
-                    dayLockWallpaper = lockImage ?: rule.dayLockWallpaper,
-                    dayDesktopWallpaper = desktopImage ?: rule.dayDesktopWallpaper
+                    dayLockWallpaper = lockSource ?: rule.dayLockWallpaper,
+                    dayDesktopWallpaper = desktopSource ?: rule.dayDesktopWallpaper
                 )
                 WallpaperMode.NIGHT -> rule.copy(
-                    nightLockWallpaper = lockImage ?: rule.nightLockWallpaper,
-                    nightDesktopWallpaper = desktopImage ?: rule.nightDesktopWallpaper
+                    nightLockWallpaper = lockSource ?: rule.nightLockWallpaper,
+                    nightDesktopWallpaper = desktopSource ?: rule.nightDesktopWallpaper
                 )
             }
             repository.updateRule(updatedRule)
@@ -351,6 +437,16 @@ class WallpaperDualCropViewModel(
             }
         }
     }
+}
+
+private suspend fun WallpaperDualCropViewModel.PageEditState.toWallpaperSourceWithCache(
+    context: android.content.Context,
+    screenWidth: Int,
+    screenHeight: Int,
+    ruleId: Long?,
+    slot: String
+): WallpaperSource? {
+    return toLocalImageWithCache(context, screenWidth, screenHeight, ruleId, slot)
 }
 
 private suspend fun WallpaperDualCropViewModel.PageEditState.toLocalImageWithCache(
@@ -369,7 +465,13 @@ private suspend fun WallpaperDualCropViewModel.PageEditState.toLocalImageWithCac
     val localImage = WallpaperSource.LocalImage(
         uri = currentUri,
         portraitTransform = portraitTransform,
-        landscapeTransform = landscapeTransform
+        landscapeTransform = landscapeTransform,
+        livePhotoVideoFileName = livePhotoVideoFileName,
+        livePhotoEnabled = livePhotoEnabled,
+        imageWidth = imageWidth,
+        imageHeight = imageHeight,
+        isVideoWallpaper = isVideoWallpaper,
+        slowMotionMode = slowMotionMode,
     )
 
     val shortSide = minOf(screenWidth, screenHeight)
@@ -384,6 +486,25 @@ private suspend fun WallpaperDualCropViewModel.PageEditState.toLocalImageWithCac
         landscapeWidth = longSide,
         landscapeHeight = shortSide
     )
+}
+
+private fun WallpaperSource.toPageEditState(): WallpaperDualCropViewModel.PageEditState? {
+    return when (this) {
+        is WallpaperSource.LocalImage -> WallpaperDualCropViewModel.PageEditState(
+            source = this,
+            uri = uri,
+            portraitTransform = portraitTransform.copy(scale = portraitTransform.scale.coerceAtLeast(1f)),
+            landscapeTransform = landscapeTransform.copy(scale = landscapeTransform.scale.coerceAtLeast(1f)),
+            livePhotoVideoFileName = livePhotoVideoFileName,
+            livePhotoEnabled = livePhotoEnabled,
+            imageWidth = imageWidth,
+            imageHeight = imageHeight,
+            isVideoWallpaper = isVideoWallpaper,
+            slowMotionMode = slowMotionMode,
+        )
+        is WallpaperSource.NetworkImage,
+        is WallpaperSource.SolidColor -> null
+    }
 }
 
 private fun nextBlurRadius(currentBlur: Float): Float {

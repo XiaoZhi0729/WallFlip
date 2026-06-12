@@ -80,6 +80,18 @@ class RuleEditorViewModel(
     private var loadedDayDesktopWallpaper: WallpaperSource? = null
     private var loadedNightLockWallpaper: WallpaperSource? = null
     private var loadedNightDesktopWallpaper: WallpaperSource? = null
+    private var loadedName: String = ""
+    private var loadedTriggerType: TriggerType = TriggerType.SYSTEM_THEME
+    private var loadedFixedStartTime: LocalTime = LocalTime.of(8, 0)
+    private var loadedFixedEndTime: LocalTime = LocalTime.of(18, 0)
+    private var loadedSunriseOffset: Int = 0
+    private var loadedSunsetOffset: Int = 0
+
+    private val _dayTopIsLock = MutableStateFlow(true)
+    val dayTopIsLock: StateFlow<Boolean> = _dayTopIsLock.asStateFlow()
+
+    private val _nightTopIsLock = MutableStateFlow(true)
+    val nightTopIsLock: StateFlow<Boolean> = _nightTopIsLock.asStateFlow()
 
     private val _lockScreenChangeEnabled = MutableStateFlow(false)
     val lockScreenChangeEnabled: StateFlow<Boolean> = _lockScreenChangeEnabled.asStateFlow()
@@ -97,6 +109,7 @@ class RuleEditorViewModel(
         viewModelScope.launch {
             repository.getRuleById(id)?.let { rule ->
                 _name.value = rule.name
+                loadedName = rule.name
                 _dayLockWallpaper.value = rule.dayLockWallpaper
                 _dayDesktopWallpaper.value = rule.dayDesktopWallpaper
                 _nightLockWallpaper.value = rule.nightLockWallpaper
@@ -110,16 +123,23 @@ class RuleEditorViewModel(
                 when (val trigger = rule.trigger) {
                     is TriggerCondition.FixedTime -> {
                         _triggerType.value = TriggerType.FIXED_TIME
+                        loadedTriggerType = TriggerType.FIXED_TIME
                         _fixedStartTime.value = trigger.startTime
+                        loadedFixedStartTime = trigger.startTime
                         _fixedEndTime.value = trigger.endTime
+                        loadedFixedEndTime = trigger.endTime
                     }
                     TriggerCondition.SystemThemeMode -> {
                         _triggerType.value = TriggerType.SYSTEM_THEME
+                        loadedTriggerType = TriggerType.SYSTEM_THEME
                     }
                     is TriggerCondition.SunriseSunset -> {
                         _triggerType.value = TriggerType.SUNRISE_SUNSET
+                        loadedTriggerType = TriggerType.SUNRISE_SUNSET
                         _sunriseOffset.value = trigger.sunriseOffsetMinutes
+                        loadedSunriseOffset = trigger.sunriseOffsetMinutes
                         _sunsetOffset.value = trigger.sunsetOffsetMinutes
+                        loadedSunsetOffset = trigger.sunsetOffsetMinutes
                         _latitude.value = trigger.latitude
                         _longitude.value = trigger.longitude
                         updateTodayPreview()
@@ -136,8 +156,23 @@ class RuleEditorViewModel(
     }
     fun updateFixedStartTime(time: LocalTime) { _fixedStartTime.value = time }
     fun updateFixedEndTime(time: LocalTime) { _fixedEndTime.value = time }
+    fun updateDayTopIsLock(topIsLock: Boolean) { _dayTopIsLock.value = topIsLock }
+    fun updateNightTopIsLock(topIsLock: Boolean) { _nightTopIsLock.value = topIsLock }
     fun updateLockScreenChangeEnabled(enabled: Boolean) { _lockScreenChangeEnabled.value = enabled }
     fun clearSaveError() { _saveError.value = null }
+
+    fun hasChanges(): Boolean {
+        return _name.value != loadedName ||
+            _triggerType.value != loadedTriggerType ||
+            _fixedStartTime.value != loadedFixedStartTime ||
+            _fixedEndTime.value != loadedFixedEndTime ||
+            _sunriseOffset.value != loadedSunriseOffset ||
+            _sunsetOffset.value != loadedSunsetOffset ||
+            _dayLockWallpaper.value != loadedDayLockWallpaper ||
+            _dayDesktopWallpaper.value != loadedDayDesktopWallpaper ||
+            _nightLockWallpaper.value != loadedNightLockWallpaper ||
+            _nightDesktopWallpaper.value != loadedNightDesktopWallpaper
+    }
 
     fun updateSunriseOffset(offsetMinutes: Int) {
         _sunriseOffset.value = offsetMinutes
@@ -299,6 +334,12 @@ class RuleEditorViewModel(
             loadedDayDesktopWallpaper = dayDesktop
             loadedNightLockWallpaper = nightLock
             loadedNightDesktopWallpaper = nightDesktop
+            loadedName = rule.name
+            loadedTriggerType = _triggerType.value
+            loadedFixedStartTime = _fixedStartTime.value
+            loadedFixedEndTime = _fixedEndTime.value
+            loadedSunriseOffset = _sunriseOffset.value
+            loadedSunsetOffset = _sunsetOffset.value
 
             if (rule.enabled) {
                 scheduler.scheduleRule(rule, applyImmediately = true)

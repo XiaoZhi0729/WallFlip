@@ -14,6 +14,15 @@ import com.xz.wallflip.domain.livewallpaper.gl.GlImageRenderer
 import com.xz.wallflip.domain.livewallpaper.gl.GlVideoRenderer
 import com.xz.wallflip.domain.livewallpaper.gl.VideoTransformMatrix
 
+private data class SecondaryTarget(
+    val surfaceHandle: Int,
+    val width: Int,
+    val height: Int,
+    val mvp: FloatArray,
+    val texRotMatrix: FloatArray,
+    val brightness: Float
+)
+
 /**
  * 壁纸 GL 线程：持有 EGL context，串行执行所有绘制指令。
  * Surface 全生命周期只被 EGL 连接，永不调用 lockCanvas。
@@ -32,6 +41,16 @@ class WallpaperGlThread {
 
     private var surfaceWidth = 0
     private var surfaceHeight = 0
+
+    // Secondary render targets (fullscreen overlay etc.)
+    private val secondaryTargets = mutableMapOf<Int, SecondaryTarget>()
+    private var nextTargetId = 1
+
+    // 最近一帧视频参数缓存，供新 secondary surface 立即补画一帧（消除接入空窗闪帧）
+    private var lastStMatrix: FloatArray? = null
+    private var lastTexRotMatrix: FloatArray? = null
+    private var lastBrightness = 0f
+    @Volatile private var hasLastFrame = false
 
     // 视频帧回调锁
     private val frameLock = Object()
@@ -82,6 +101,10 @@ class WallpaperGlThread {
     fun release() {
         isReady = false
         post {
+            for ((_, target) in secondaryTargets) {
+                try { eglCore?.destroyWindowSurface(target.surfaceHandle) } catch (_: Exception) {}
+            }
+            secondaryTargets.clear()
             try { videoInputSurface?.release() } catch (_: Exception) {}
             try { surfaceTexture?.setOnFrameAvailableListener(null) } catch (_: Exception) {}
             try { surfaceTexture?.release() } catch (_: Exception) {}
@@ -100,6 +123,17 @@ class WallpaperGlThread {
         handlerThread = null
         handler = null
     }
+
+    /** Surface 尺寸变化时更新 viewport（视频容器放大动画期间逐帧 resize）。返回最新尺寸供重算 MVP。 */
+    fun updateViewport(width: Int, height: Int) {
+        post {
+            surfaceWidth = width
+            surfaceHeight = height
+            GLES20.glViewport(0, 0, width, height)
+        }
+    }
+    fun currentSurfaceWidth(): Int = surfaceWidth
+    fun currentSurfaceHeight(): Int = surfaceHeight
 
     /** 给视频解码器的 Surface（MediaCodec 输出到这里） */
     fun getVideoInputSurface(): Surface? = videoInputSurface
@@ -178,18 +212,132 @@ class WallpaperGlThread {
         }
     }
 
-    /** 更新视频 OES 纹理并绘制一帧 */
+    fun attachSecondarySurface(
+        surface: Surface,
+        width: Int,
+        height: Int,
+        brightness: Float,
+        displayW: Int,
+        displayH: Int,
+        rotation: Int
+    ): Int {
+        var targetId = -1
+        postAndWait {
+            val egl = eglCore ?: return@postAndWait
+            val handle = egl.createWindowSurface(surface)
+            if (handle < 0) return@postAndWait
+            // 与卡片一致：GL 内不做裁切（identity transform），仅 aspect-fill + 亮度。
+            val identityTransform = WallpaperTransform(brightness = brightness)
+            val mvp = VideoTransformMatrix.build(displayW, displayH, width, height, identityTransform)
+            val texRotMatrix = FloatArray(16)
+            Matrix.setIdentityM(texRotMatrix, 0)
+            if (rotation != 0) {
+                Matrix.translateM(texRotMatrix, 0, 0.5f, 0.5f, 0f)
+                Matrix.rotateM(texRotMatrix, 0, rotation.toFloat(), 0f, 0f, 1f)
+                Matrix.translateM(texRotMatrix, 0, -0.5f, -0.5f, 0f)
+            }
+            val id = nextTargetId++
+            val target = SecondaryTarget(
+                surfaceHandle = handle,
+                width = width,
+                height = height,
+                mvp = mvp,
+                texRotMatrix = texRotMatrix,
+                brightness = brightness.coerceIn(-0.5f, 0.5f)
+            )
+            secondaryTargets[id] = target
+            targetId = id
+            Log.d(TAG, "attached secondary target $id: ${width}x${height}")
+
+            // 立即用最近一帧补画到新 surface，消除接入空窗（否则会闪一帧旧/垃圾内容）
+            val renderer = videoRenderer
+            val st = lastStMatrix
+            if (hasLastFrame && renderer != null && st != null) {
+                egl.makeCurrentSurface(handle)
+                GLES20.glViewport(0, 0, width, height)
+                val secCombined = FloatArray(16)
+                Matrix.multiplyMM(secCombined, 0, st, 0, target.texRotMatrix, 0)
+                renderer.setMvp(target.mvp)
+                renderer.setBrightness(target.brightness)
+                GLES20.glClearColor(0f, 0f, 0f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                renderer.drawFrame(secCombined)
+                egl.swapBuffersSurface(handle)
+                egl.makeCurrent()
+                GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
+            }
+        }
+        return targetId
+    }
+
+    fun detachSecondarySurface(targetId: Int) {
+        post {
+            val target = secondaryTargets.remove(targetId) ?: return@post
+            eglCore?.destroyWindowSurface(target.surfaceHandle)
+            eglCore?.makeCurrent()
+            GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
+            Log.d(TAG, "detached secondary target $targetId")
+        }
+    }
+
+    /** secondary surface 尺寸变化时（展开动画期间容器 resize）重算 viewport/MVP */
+    fun updateSecondaryTarget(
+        targetId: Int,
+        width: Int,
+        height: Int,
+        brightness: Float,
+        displayW: Int,
+        displayH: Int,
+        rotation: Int
+    ) {
+        post {
+            val old = secondaryTargets[targetId] ?: return@post
+            val identityTransform = WallpaperTransform(brightness = brightness)
+            val mvp = VideoTransformMatrix.build(displayW, displayH, width, height, identityTransform)
+            secondaryTargets[targetId] = old.copy(width = width, height = height, mvp = mvp)
+        }
+    }
+
+    /** 更新视频 OES 纹理并绘制一帧（primary + all secondary targets） */
     fun drawVideoFrame(stMatrix: FloatArray, texRotMatrix: FloatArray, mvp: FloatArray, brightness: Float) {
         val renderer = videoRenderer ?: return
+        val egl = eglCore ?: return
+
+        // 缓存最近一帧参数，供新 secondary surface attach 时立即补画，消除接入空窗
+        lastStMatrix = stMatrix.copyOf()
+        lastTexRotMatrix = texRotMatrix.copyOf()
+        lastBrightness = brightness
+        hasLastFrame = true
+
         val combined = FloatArray(16)
         Matrix.multiplyMM(combined, 0, stMatrix, 0, texRotMatrix, 0)
+
+        // Primary target
         renderer.setMvp(mvp)
         renderer.setBrightness(brightness)
-
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         renderer.drawFrame(combined)
-        eglCore?.swapBuffers()
+        egl.swapBuffers()
+
+        // Secondary targets
+        if (secondaryTargets.isNotEmpty()) {
+            for ((_, target) in secondaryTargets) {
+                egl.makeCurrentSurface(target.surfaceHandle)
+                GLES20.glViewport(0, 0, target.width, target.height)
+                val secCombined = FloatArray(16)
+                Matrix.multiplyMM(secCombined, 0, stMatrix, 0, target.texRotMatrix, 0)
+                renderer.setMvp(target.mvp)
+                renderer.setBrightness(target.brightness)
+                GLES20.glClearColor(0f, 0f, 0f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                renderer.drawFrame(secCombined)
+                egl.swapBuffersSurface(target.surfaceHandle)
+            }
+            // Restore primary
+            egl.makeCurrent()
+            GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
+        }
     }
 
     /** 在 GL 线程更新 SurfaceTexture，返回 stMatrix */

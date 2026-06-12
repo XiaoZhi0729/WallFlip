@@ -20,17 +20,23 @@ class VideoGlPlayer {
     @Volatile private var released = false
     private var thread: Thread? = null
 
+    // 当前播放到的 PTS（微秒），供全屏放大时读取以 seek 同步进度实现帧级连续
+    @Volatile private var currentPtsUs: Long = 0L
+    fun getCurrentPositionUs(): Long = currentPtsUs
+
     fun start(
         glThread: WallpaperGlThread,
         videoFile: File,
         targetW: Int,
         targetH: Int,
         transform: WallpaperTransform,
-        onCompleted: () -> Unit
+        onCompleted: () -> Unit,
+        startPositionUs: Long = 0L,
+        onFirstRendered: (() -> Unit)? = null
     ) {
         released = false
         val t = Thread {
-            runPlayback(glThread, videoFile, targetW, targetH, transform, onCompleted)
+            runPlayback(glThread, videoFile, targetW, targetH, transform, onCompleted, startPositionUs, onFirstRendered)
         }.apply { name = "VideoGlPlayer-Decode" }
         thread = t
         t.start()
@@ -49,7 +55,9 @@ class VideoGlPlayer {
         targetW: Int,
         targetH: Int,
         transform: WallpaperTransform,
-        onCompleted: () -> Unit
+        onCompleted: () -> Unit,
+        startPositionUs: Long,
+        onFirstRendered: (() -> Unit)? = null
     ) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -94,13 +102,16 @@ class VideoGlPlayer {
                     return
                 }
 
-            // 计算 MVP + 纹理旋转矩阵（一次性，整个视频不变）
-            val mvp = VideoTransformMatrix.build(displayW, displayH, targetW, targetH, transform)
+            // MVP 每帧按 GL 线程当前 surface 尺寸重算（放大动画期间容器逐帧 resize），
+            // 否则 viewport 变了 MVP 没变会导致画面堆在角落。
+            var mvpTargetW = targetW
+            var mvpTargetH = targetH
+            var mvp = VideoTransformMatrix.build(displayW, displayH, mvpTargetW, mvpTargetH, transform)
             val texRotMatrix = FloatArray(16)
             Matrix.setIdentityM(texRotMatrix, 0)
             if (rotation != 0) {
                 Matrix.translateM(texRotMatrix, 0, 0.5f, 0.5f, 0f)
-                Matrix.rotateM(texRotMatrix, 0, -rotation.toFloat(), 0f, 0f, 1f)
+                Matrix.rotateM(texRotMatrix, 0, rotation.toFloat(), 0f, 0f, 1f)
                 Matrix.translateM(texRotMatrix, 0, -0.5f, -0.5f, 0f)
             }
             val brightness = transform.brightness.coerceIn(-0.5f, 0.5f)
@@ -109,6 +120,14 @@ class VideoGlPlayer {
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, inputSurface, null, 0)
             codec.start()
+
+            // 全屏放大无缝续播：seek 到卡片当前播放进度的最近关键帧
+            if (startPositionUs > 0L) {
+                extractor.seekTo(startPositionUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                Log.i(TAG, "SEEKDBG start=${startPositionUs}us landed=${extractor.sampleTime}us")
+            } else {
+                Log.i(TAG, "SEEKDBG no seek (startPositionUs=0)")
+            }
 
             val bufInfo = MediaCodec.BufferInfo()
             var inputDone = false
@@ -139,9 +158,16 @@ class VideoGlPlayer {
                     outIdx >= 0 -> {
                         val ptsUs = bufInfo.presentationTimeUs
                         val isEos = (bufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                        val doRender = bufInfo.size > 0 && !isEos
+                        // 精确 seek：seekTo 落到目标前最近的关键帧，这里把 PTS < 目标的帧解码但不渲染（丢弃），
+                        // 直到追上目标 PTS 才开始渲染 —— 保证第一个可见帧就是卡片当前帧，消除"闪早期帧"。
+                        val beforeTarget = startPositionUs > 0L && ptsUs >= 0 && ptsUs < startPositionUs
+                        val doRender = bufInfo.size > 0 && !isEos && !beforeTarget
 
                         if (doRender && ptsUs >= 0) {
+                            currentPtsUs = ptsUs
+                            if (frameCount == 0) {
+                                Log.i(TAG, "SEEKDBG first RENDERED frame pts=${ptsUs}us (target=${startPositionUs}us)")
+                            }
                             val nowMs = System.currentTimeMillis()
                             if (playbackStartMs == 0L) {
                                 playbackStartMs = nowMs
@@ -152,7 +178,7 @@ class VideoGlPlayer {
                             if (sleepMs > 0) Thread.sleep(sleepMs)
                         }
 
-                        // render=true 把帧送到 SurfaceTexture
+                        // render=true 把帧送到 SurfaceTexture；丢弃帧 render=false（快速解码不上屏）
                         codec.releaseOutputBuffer(outIdx, doRender)
 
                         if (doRender) {
@@ -160,10 +186,22 @@ class VideoGlPlayer {
                             if (glThread.awaitVideoFrame()) {
                                 // 在 GL 线程更新纹理并绘制
                                 glThread.postAndWait {
+                                    // 容器放大动画期间 surface 逐帧 resize，按当前尺寸重算 MVP
+                                    val curW = glThread.currentSurfaceWidth()
+                                    val curH = glThread.currentSurfaceHeight()
+                                    if (curW > 0 && curH > 0 && (curW != mvpTargetW || curH != mvpTargetH)) {
+                                        mvpTargetW = curW
+                                        mvpTargetH = curH
+                                        mvp = VideoTransformMatrix.build(displayW, displayH, curW, curH, transform)
+                                    }
                                     val stMatrix = glThread.updateTexImage()
                                     if (stMatrix != null) {
                                         glThread.drawVideoFrame(stMatrix, texRotMatrix, mvp, brightness)
                                     }
+                                }
+                                if (frameCount == 0) {
+                                    // 第一个真正渲染（且已 swap 到屏）的目标帧 —— 此时才通知 UI 显示视频层
+                                    onFirstRendered?.invoke()
                                 }
                                 frameCount++
                             }

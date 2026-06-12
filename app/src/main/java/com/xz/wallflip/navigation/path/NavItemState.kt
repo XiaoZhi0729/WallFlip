@@ -8,7 +8,7 @@ class NavItemState<T : Any>(
     val key: Int,
     val item: T,
     val transition: NavTransition,
-    val sharedElementKey: String? = null,
+    var sharedElementKey: String? = null,
     val transitionType: NavTransitionType
 ) {
     val backTransformation = MutableBackTransformation()

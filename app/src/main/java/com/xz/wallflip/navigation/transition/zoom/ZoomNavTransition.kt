@@ -28,7 +28,7 @@ class ZoomNavTransition(
     private val onPop: () -> Unit,
     override val animationScope: CoroutineScope,
     val sharedState: ZoomNavTransitionState,
-    val sharedElementKey: String? = null,
+    var sharedElementKey: String? = null,
     isRoot: Boolean = false
 ) : NavTransition() {
 

@@ -1,9 +1,13 @@
 package com.xz.wallflip.ui.welcome
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,6 +45,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
@@ -63,7 +70,19 @@ import com.xz.wallflip.update.DownloadState
 import com.xz.wallflip.update.UpdateDownloader
 import com.xz.wallflip.update.pendingUpdateForNavigation
 import com.xz.wallflip.update.UpdateInfo
+import com.xz.wallflip.util.PermissionHelper
 import kotlinx.coroutines.Job
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.DropdownImpl
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
+import top.yukonga.miuix.kmp.basic.ListPopupDefaults
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider
+import top.yukonga.miuix.kmp.icon.extended.More
+import top.yukonga.miuix.kmp.overlay.OverlayListPopup
+import top.yukonga.miuix.kmp.theme.LocalDismissState
+import java.io.File
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -73,7 +92,13 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurBlendMode
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.isRenderEffectSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlur
+import androidx.compose.ui.graphics.RectangleShape
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Photos
@@ -102,11 +127,16 @@ fun WelcomeUpdateScreen(
     val scrollBehavior = MiuixScrollBehavior()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isTablet = configuration.smallestScreenWidthDp >= 600
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val contentMaxWidth = if (isLandscape) 480.dp else 600.dp
     var pendingUpdateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var checkState by remember { mutableStateOf<CheckState>(CheckState.Idle) }
     var downloadProgress by remember { mutableIntStateOf(0) }
     var pausedProgress by remember { mutableIntStateOf(0) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     val isDark = isSystemInDarkTheme()
     val logoRes = if (isDark) {
         com.xz.wallflip.R.drawable.logo_shense
@@ -149,22 +179,27 @@ fun WelcomeUpdateScreen(
         }
         checkState = CheckState.Downloading
         downloadJob = scope.launch {
-            UpdateDownloader.downloadApk(context, info.downloadUrl).collect { state ->
-                when (state) {
-                    is DownloadState.Progress -> {
-                        downloadProgress = if (state.percent >= 0) state.percent else 0
-                    }
-                    is DownloadState.Completed -> {
-                        UpdateDownloader.installApk(context, state.file)
-                        checkState = CheckState.Idle
-                    }
-                    is DownloadState.Failed -> {
-                        checkState = CheckState.DownloadFailed
-                        android.widget.Toast.makeText(context, "下载失败: ${state.message}", android.widget.Toast.LENGTH_LONG).show()
-                    }
-                    else -> {}
+            UpdateDownloader.downloadApk(context, info.downloadUrl)
+                .catch { e ->
+                    checkState = CheckState.DownloadFailed
+                    android.widget.Toast.makeText(context, "下载失败: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
                 }
-            }
+                .collect { state ->
+                    when (state) {
+                        is DownloadState.Progress -> {
+                            downloadProgress = if (state.percent >= 0) state.percent else 0
+                        }
+                        is DownloadState.Completed -> {
+                            UpdateDownloader.installApk(context, state.file)
+                            checkState = CheckState.Idle
+                        }
+                        is DownloadState.Failed -> {
+                            checkState = CheckState.DownloadFailed
+                            android.widget.Toast.makeText(context, "下载失败: ${state.message}", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                        else -> {}
+                    }
+                }
         }
     }
 
@@ -189,6 +224,42 @@ fun WelcomeUpdateScreen(
                             Icon(MiuixIcons.Back, contentDescription = "返回")
                         }
                     },
+                    actions = {
+                        IconButton(onClick = { showMoreMenu = true }) {
+                            Icon(MiuixIcons.More, contentDescription = "更多")
+                        }
+                        OverlayListPopup(
+                            show = showMoreMenu,
+                            popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
+                            alignment = PopupPositionProvider.Align.TopEnd,
+                            onDismissRequest = { showMoreMenu = false },
+                            content = {
+                                val dismissState = LocalDismissState.current
+                                ListPopupColumn {
+                                    DropdownImpl(
+                                        text = "清理安装包",
+                                        optionSize = 1,
+                                        isSelected = false,
+                                        index = 0,
+                                        onSelectedIndexChange = {
+                                            val apkFile = File(context.cacheDir, "apk/update.apk")
+                                            try {
+                                                if (apkFile.exists()) {
+                                                    apkFile.delete()
+                                                    android.widget.Toast.makeText(context, "安装包已清理", android.widget.Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    android.widget.Toast.makeText(context, "没有安装包缓存", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                            } catch (e: Exception) {
+                                                android.widget.Toast.makeText(context, "清理失败: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                            dismissState?.invoke()
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    },
                 )
             }
         },
@@ -199,115 +270,95 @@ fun WelcomeUpdateScreen(
             end = paddingValues.calculateEndPadding(layoutDirection),
             bottom = 0.dp,
         )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MiuixTheme.colorScheme.background)
-                .layerBackdrop(backdrop),
-        ) {
+        val surfaceColor = MiuixTheme.colorScheme.background
+        val blurEnabled = remember { isRenderEffectSupported() }
+        val bottomBlurColors = remember(surfaceColor) {
+            BlurColors(
+                blendColors = listOf(
+                    BlendColorEntry(
+                        color = surfaceColor.copy(alpha = 0.8f),
+                        mode = BlurBlendMode.SrcOver,
+                    ),
+                ),
+            )
+        }
+        Box(Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(contentPadding)
+                    .background(MiuixTheme.colorScheme.background)
+                    .layerBackdrop(backdrop),
             ) {
-                LazyColumn(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .nestedScroll(scrollBehavior.nestedScrollConnection),
-                    contentPadding = PaddingValues(
-                        top = paddingValues.calculateTopPadding() + 12.dp,
-                        bottom = paddingValues.calculateBottomPadding() + 128.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                        .padding(contentPadding)
                 ) {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 26.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Image(
-                                painter = painterResource(id = logoRes),
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxWidth(0.5f),
-                                contentScale = ContentScale.Fit,
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = versionText,
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                textAlign = TextAlign.Center,
-                            )
-                            if (!isLoading) {
-                                Spacer(modifier = Modifier.height(100.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(1.dp)
-                                        .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.35f))
-                                )
-                            }
-                        }
-                    }
-
-                    if (!isLoading) {
-                        items(displaySections) { section ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 26.dp),
-                            ) {
-                                Text(
-                                    text = section.title,
-                                    style = MiuixTheme.textStyles.title4,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                )
-                                Spacer(modifier = Modifier.height(20.dp))
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    section.content.forEach { line ->
-                                        Text(
-                                            text = line,
-                                            style = MiuixTheme.textStyles.body2,
-                                            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = contentMaxWidth)
+                            .align(Alignment.TopCenter)
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        contentPadding = PaddingValues(
+                            top = paddingValues.calculateTopPadding() + 12.dp,
+                            bottom = paddingValues.calculateBottomPadding() + 128.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
                         item {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 26.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(1.dp)
-                                        .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                Image(
+                                    painter = painterResource(id = logoRes),
+                                    contentDescription = null,
+                                    modifier = if (isTablet) {
+                                        Modifier.fillMaxWidth(0.2f).widthIn(max = 100.dp)
+                                    } else {
+                                        Modifier.fillMaxWidth(0.4f).widthIn(max = 200.dp)
+                                    },
+                                    contentScale = ContentScale.Fit,
                                 )
-                                Spacer(modifier = Modifier.height(18.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = FOOTER_TITLE,
+                                    text = versionText,
                                     style = MiuixTheme.textStyles.body2,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                    textAlign = TextAlign.Center,
                                 )
-                                Spacer(modifier = Modifier.height(16.dp))
+                                if (!isLoading) {
+                                    Spacer(modifier = Modifier.height(100.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(1.dp)
+                                            .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!isLoading) {
+                            items(displaySections) { section ->
                                 Column(
-                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 26.dp),
                                 ) {
-                                    FOOTER_LINES.forEach { line ->
-                                        Row {
-                                            Text(
-                                                text = "· ",
-                                                style = MiuixTheme.textStyles.body2,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                            )
+                                    Text(
+                                        text = section.title,
+                                        style = MiuixTheme.textStyles.title4,
+                                        color = MiuixTheme.colorScheme.onSurface,
+                                    )
+                                    Spacer(modifier = Modifier.height(20.dp))
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        section.content.forEach { line ->
                                             Text(
                                                 text = line,
                                                 style = MiuixTheme.textStyles.body2,
@@ -317,85 +368,136 @@ fun WelcomeUpdateScreen(
                                     }
                                 }
                             }
-                        }
-                        }
-                    }
-                }
 
-            if (!isLoading) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(MiuixTheme.colorScheme.background)
-                        .padding(horizontal = 26.dp)
-                        .padding(
-                            top = 12.dp,
-                            bottom = paddingValues.calculateBottomPadding() + 24.dp,
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (checkState == CheckState.Downloading || checkState == CheckState.DownloadPaused) {
-                        DownloadProgressButton(
-                            progress = if (checkState == CheckState.DownloadPaused) pausedProgress else downloadProgress,
-                            isPaused = checkState == CheckState.DownloadPaused,
-                            onClick = {
-                                if (checkState == CheckState.DownloadPaused) {
-                                    startDownload()
-                                } else {
-                                    downloadJob?.cancel()
-                                    pausedProgress = downloadProgress
-                                    checkState = CheckState.DownloadPaused
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        Button(
-                            onClick = {
-                                when {
-                                    onCheckUpdate == null -> {
-                                        AppPreferences(context).lastSeenVersionCode = BuildConfig.VERSION_CODE
-                                        nav.push(
-                                            item = Screen.WelcomeUpdateDone,
-                                            type = NavTransitionType.SwipeRight,
-                                        )
-                                    }
-                                    checkState == CheckState.Checking -> {
-                                        // 正在检查中，不做任何事
-                                    }
-                                    checkState == CheckState.ReadyToDownload
-                                        || checkState == CheckState.DownloadPaused
-                                        || checkState == CheckState.DownloadFailed -> {
-                                        startDownload()
-                                    }
-                                    else -> {
-                                        checkState = CheckState.Checking
-                                        scope.launch {
-                                            when (val result = onCheckUpdate!!()) {
-                                                is CheckResult.HasUpdate -> {
-                                                    pendingUpdateInfo = result.info
-                                                    checkState = CheckState.ReadyToDownload
-                                                }
-                                                CheckResult.UpToDate -> {
-                                                    checkState = CheckState.Idle
-                                                    android.widget.Toast.makeText(context, "已是最新版本", android.widget.Toast.LENGTH_SHORT).show()
-                                                }
-                                                CheckResult.Failed -> {
-                                                    checkState = CheckState.Idle
-                                                    android.widget.Toast.makeText(context, "检查失败，请稍后重试", android.widget.Toast.LENGTH_SHORT).show()
-                                                }
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 26.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(1.dp)
+                                            .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                    )
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    Text(
+                                        text = FOOTER_TITLE,
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                                    ) {
+                                        FOOTER_LINES.forEach { line ->
+                                            Row {
+                                                Text(
+                                                    text = "· ",
+                                                    style = MiuixTheme.textStyles.body2,
+                                                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                                )
+                                                Text(
+                                                    text = line,
+                                                    style = MiuixTheme.textStyles.body2,
+                                                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                                )
                                             }
                                         }
                                     }
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            minHeight = 52.dp,
-                            enabled = checkState != CheckState.Checking,
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                        ) {
-                            Text(buttonText)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!isLoading) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .widthIn(max = contentMaxWidth)
+                        .textureBlur(
+                            backdrop = backdrop,
+                            shape = RectangleShape,
+                            blurRadius = 25f,
+                            colors = bottomBlurColors,
+                            enabled = blurEnabled,
+                        ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(horizontal = 26.dp)
+                            .padding(
+                                top = 12.dp,
+                                bottom = paddingValues.calculateBottomPadding() + 24.dp,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (checkState == CheckState.Downloading || checkState == CheckState.DownloadPaused) {
+                            DownloadProgressButton(
+                                progress = if (checkState == CheckState.DownloadPaused) pausedProgress else downloadProgress,
+                                isPaused = checkState == CheckState.DownloadPaused,
+                                onClick = {
+                                    if (checkState == CheckState.DownloadPaused) {
+                                        startDownload()
+                                    } else {
+                                        downloadJob?.cancel()
+                                        pausedProgress = downloadProgress
+                                        checkState = CheckState.DownloadPaused
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            Button(
+                                onClick = {
+                                    when {
+                                        onCheckUpdate == null -> {
+                                            AppPreferences(context).lastSeenVersionCode = BuildConfig.VERSION_CODE
+                                            nav.push(
+                                                item = Screen.WelcomeUpdateDone,
+                                                type = NavTransitionType.SwipeRight,
+                                            )
+                                        }
+                                        checkState == CheckState.Checking -> {
+                                            // 正在检查中，不做任何事
+                                        }
+                                        checkState == CheckState.ReadyToDownload
+                                                || checkState == CheckState.DownloadPaused
+                                                || checkState == CheckState.DownloadFailed -> {
+                                            startDownload()
+                                        }
+                                        else -> {
+                                            checkState = CheckState.Checking
+                                            scope.launch {
+                                                when (val result = onCheckUpdate!!()) {
+                                                    is CheckResult.HasUpdate -> {
+                                                        pendingUpdateInfo = result.info
+                                                        checkState = CheckState.ReadyToDownload
+                                                    }
+                                                    CheckResult.UpToDate -> {
+                                                        checkState = CheckState.Idle
+                                                        android.widget.Toast.makeText(context, "已是最新版本", android.widget.Toast.LENGTH_SHORT).show()
+                                                    }
+                                                    CheckResult.Failed -> {
+                                                        checkState = CheckState.Idle
+                                                        android.widget.Toast.makeText(context, "检查失败，请稍后重试", android.widget.Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                minHeight = 52.dp,
+                                enabled = checkState != CheckState.Checking,
+                                colors = ButtonDefaults.buttonColorsPrimary(),
+                            ) {
+                                Text(buttonText)
+                            }
                         }
                     }
                 }
@@ -453,12 +555,25 @@ fun WelcomeUpdateDoneScreen(
     val backdrop = rememberTopBarBlurBackdrop()
     val scrollBehavior = MiuixScrollBehavior()
     val scope = rememberCoroutineScope()
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val contentMaxWidth = if (isLandscape) 480.dp else 600.dp
     val backfiller = remember(context, repository) {
         WallpaperRenderCacheBackfiller(context.applicationContext, repository)
     }
 
     var stage by remember { mutableStateOf(CacheUpdateStage.Ready) }
     var progress by remember { mutableStateOf(CacheBackfillProgress()) }
+
+    val locationGranted = remember { mutableStateOf(PermissionHelper.hasLocationPermission(context)) }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        locationGranted.value = granted
+        if (!granted) {
+            Toast.makeText(context, "定位权限已拒绝，日出日落将默认使用北京时间", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     fun enterHome() {
         prefs.isFirstLaunch = false
@@ -523,60 +638,108 @@ fun WelcomeUpdateDoneScreen(
             end = paddingValues.calculateEndPadding(layoutDirection),
             bottom = 0.dp,
         )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MiuixTheme.colorScheme.background)
-                .layerBackdrop(backdrop),
-        ) {
+        val surfaceColor = MiuixTheme.colorScheme.background
+        val blurEnabled = remember { isRenderEffectSupported() }
+        val bottomBlurColors = remember(surfaceColor) {
+            BlurColors(
+                blendColors = listOf(
+                    BlendColorEntry(
+                        color = surfaceColor.copy(alpha = 0.8f),
+                        mode = BlurBlendMode.SrcOver,
+                    ),
+                ),
+            )
+        }
+        Box(Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(contentPadding)
+                    .background(MiuixTheme.colorScheme.background)
+                    .layerBackdrop(backdrop),
             ) {
-                LazyColumn(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .nestedScroll(scrollBehavior.nestedScrollConnection),
-                    contentPadding = PaddingValues(
-                        top = paddingValues.calculateTopPadding() + 12.dp,
-                        bottom = paddingValues.calculateBottomPadding() + 128.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                        .padding(contentPadding)
                 ) {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 26.dp),
-                        ) {
-                            Text(
-                                text = "缓存状态",
-                                style = MiuixTheme.textStyles.title4,
-                                color = MiuixTheme.colorScheme.onSurface,
-                            )
-                            Spacer(modifier = Modifier.height(20.dp))
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = contentMaxWidth)
+                            .align(Alignment.TopCenter)
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        contentPadding = PaddingValues(
+                            top = paddingValues.calculateTopPadding() + 12.dp,
+                            bottom = paddingValues.calculateBottomPadding() + 128.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
+                        item(key = "location_permission") {
+                            Card(
+                                modifier = Modifier
+                                    .padding(horizontal = 26.dp)
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (!locationGranted.value) {
+                                            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                        }
+                                    },
+                                colors = CardDefaults.defaultColors(),
                             ) {
-                                AnimatedContent(targetState = stage, label = "cacheUpdateStage") { currentStage ->
+                                Column(modifier = Modifier.padding(16.dp)) {
                                     Text(
-                                        text = when (currentStage) {
-                                            CacheUpdateStage.Ready -> "点击开始更新图片缓存"
-                                            CacheUpdateStage.Updating -> progressText(progress)
-                                            CacheUpdateStage.Completed -> "更新完毕"
+                                        text = "定位权限",
+                                        style = MiuixTheme.textStyles.body1,
+                                        color = MiuixTheme.colorScheme.onSurface,
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = if (locationGranted.value) {
+                                            "已授权 — 日出日落将根据实际位置计算"
+                                        } else {
+                                            "未授权 — 日出日落将默认使用北京时间"
                                         },
                                         style = MiuixTheme.textStyles.body2,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                                     )
                                 }
+                            }
+                        }
 
-                                if (stage == CacheUpdateStage.Updating && !progress.currentRuleName.isNullOrBlank()) {
-                                    Text(
-                                        text = progress.currentRuleName.orEmpty(),
-                                        style = MiuixTheme.textStyles.body2,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                    )
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 26.dp),
+                            ) {
+                                Text(
+                                    text = "缓存状态",
+                                    style = MiuixTheme.textStyles.title4,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                )
+                                Spacer(modifier = Modifier.height(20.dp))
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    AnimatedContent(targetState = stage, label = "cacheUpdateStage") { currentStage ->
+                                        Text(
+                                            text = when (currentStage) {
+                                                CacheUpdateStage.Ready -> "点击开始更新图片缓存"
+                                                CacheUpdateStage.Updating -> progressText(progress)
+                                                CacheUpdateStage.Completed -> "更新完毕"
+                                            },
+                                            style = MiuixTheme.textStyles.body2,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                        )
+                                    }
+
+                                    if (stage == CacheUpdateStage.Updating && !progress.currentRuleName.isNullOrBlank()) {
+                                        Text(
+                                            text = progress.currentRuleName.orEmpty(),
+                                            style = MiuixTheme.textStyles.body2,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -584,54 +747,65 @@ fun WelcomeUpdateDoneScreen(
                 }
             }
 
-            Column(
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(MiuixTheme.colorScheme.background)
-                    .padding(horizontal = 26.dp)
-                    .padding(
-                        top = 12.dp,
-                        bottom = paddingValues.calculateBottomPadding() + 24.dp,
+                    .widthIn(max = contentMaxWidth)
+                    .textureBlur(
+                        backdrop = backdrop,
+                        shape = RectangleShape,
+                        blurRadius = 25f,
+                        colors = bottomBlurColors,
+                        enabled = blurEnabled,
                     ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                NavSharedElement(
-                    key = WELCOME_UPDATE_DONE_BUTTON_KEY,
-                    cornerRadius = 24.dp,
-                    modifier = Modifier.fillMaxWidth(),
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = 26.dp)
+                        .padding(
+                            top = 12.dp,
+                            bottom = paddingValues.calculateBottomPadding() + 24.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(
-                        onClick = {
-                            when (stage) {
-                                CacheUpdateStage.Ready -> {
-                                    stage = CacheUpdateStage.Updating
-                                    scope.launch {
-                                        runCatching {
-                                            backfiller.backfillMissingBlurCaches { updateProgress ->
-                                                progress = updateProgress
-                                            }
-                                        }
-                                        stage = CacheUpdateStage.Completed
-                                    }
-                                }
-                                CacheUpdateStage.Completed -> enterHome()
-                                CacheUpdateStage.Updating -> Unit
-                            }
-                        },
+                    NavSharedElement(
+                        key = WELCOME_UPDATE_DONE_BUTTON_KEY,
+                        cornerRadius = 24.dp,
                         modifier = Modifier.fillMaxWidth(),
-                        minHeight = 52.dp,
-                        enabled = stage != CacheUpdateStage.Updating,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
                     ) {
-                        Text(
-                            text = when (stage) {
-                                CacheUpdateStage.Ready -> "开始更新"
-                                CacheUpdateStage.Updating -> "更新中"
-                                CacheUpdateStage.Completed -> "进入首页"
+                        Button(
+                            onClick = {
+                                when (stage) {
+                                    CacheUpdateStage.Ready -> {
+                                        stage = CacheUpdateStage.Updating
+                                        scope.launch {
+                                            runCatching {
+                                                backfiller.backfillMissingBlurCaches { updateProgress ->
+                                                    progress = updateProgress
+                                                }
+                                            }
+                                            stage = CacheUpdateStage.Completed
+                                        }
+                                    }
+                                    CacheUpdateStage.Completed -> enterHome()
+                                    CacheUpdateStage.Updating -> Unit
+                                }
                             },
-                            fontWeight = FontWeight.Bold,
-                        )
+                            modifier = Modifier.fillMaxWidth(),
+                            minHeight = 52.dp,
+                            enabled = stage != CacheUpdateStage.Updating,
+                            colors = ButtonDefaults.buttonColorsPrimary(),
+                        ) {
+                            Text(
+                                text = when (stage) {
+                                    CacheUpdateStage.Ready -> "开始更新"
+                                    CacheUpdateStage.Updating -> "更新中"
+                                    CacheUpdateStage.Completed -> "进入首页"
+                                },
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }

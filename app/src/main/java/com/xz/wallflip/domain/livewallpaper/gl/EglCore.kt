@@ -16,10 +16,14 @@ import android.view.Surface
  * - swapBuffers 把当前帧推到 Surface
  * - release 时按相反顺序销毁
  */
-class EglCore(surface: Surface) {
+class EglCore(surface: Surface, recordable: Boolean = false) {
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
-    private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var config: EGLConfig? = null
+    private var primarySurface: EGLSurface = EGL14.EGL_NO_SURFACE
+
+    private val secondarySurfaces = mutableMapOf<Int, EGLSurface>()
+    private var nextHandle = 1
 
     init {
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -32,21 +36,33 @@ class EglCore(surface: Surface) {
             throw RuntimeException("eglInitialize failed")
         }
 
-        val configAttribs = intArrayOf(
-            EGL14.EGL_RED_SIZE, 8,
-            EGL14.EGL_GREEN_SIZE, 8,
-            EGL14.EGL_BLUE_SIZE, 8,
-            EGL14.EGL_ALPHA_SIZE, 8,
-            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-            EGL14.EGL_NONE
-        )
+        val configAttribs = if (recordable) {
+            intArrayOf(
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                0x3142, 1,
+                EGL14.EGL_NONE
+            )
+        } else {
+            intArrayOf(
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_NONE
+            )
+        }
         val configs = arrayOfNulls<EGLConfig>(1)
         val numConfigs = IntArray(1)
         if (!EGL14.eglChooseConfig(display, configAttribs, 0, configs, 0, 1, numConfigs, 0)
             || numConfigs[0] <= 0) {
             throw RuntimeException("eglChooseConfig failed")
         }
-        val config = configs[0]!!
+        config = configs[0]!!
 
         val contextAttribs = intArrayOf(
             EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
@@ -59,9 +75,9 @@ class EglCore(surface: Surface) {
         }
 
         val surfaceAttribs = intArrayOf(EGL14.EGL_NONE)
-        eglSurface = EGL14.eglCreateWindowSurface(display, config, surface, surfaceAttribs, 0)
+        primarySurface = EGL14.eglCreateWindowSurface(display, config, surface, surfaceAttribs, 0)
         checkEglError("eglCreateWindowSurface")
-        if (eglSurface === EGL14.EGL_NO_SURFACE) {
+        if (primarySurface === EGL14.EGL_NO_SURFACE) {
             throw RuntimeException("eglCreateWindowSurface returned EGL_NO_SURFACE")
         }
 
@@ -69,24 +85,66 @@ class EglCore(surface: Surface) {
     }
 
     fun makeCurrent() {
-        if (!EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)) {
+        if (!EGL14.eglMakeCurrent(display, primarySurface, primarySurface, context)) {
             throw RuntimeException("eglMakeCurrent failed")
         }
     }
 
     fun swapBuffers(): Boolean {
-        return EGL14.eglSwapBuffers(display, eglSurface)
+        return EGL14.eglSwapBuffers(display, primarySurface)
     }
 
-    fun isValid(): Boolean = display !== EGL14.EGL_NO_DISPLAY && eglSurface !== EGL14.EGL_NO_SURFACE
+    fun setPresentationTime(nsecs: Long) {
+        android.opengl.EGLExt.eglPresentationTimeANDROID(display, primarySurface, nsecs)
+    }
+
+    fun isValid(): Boolean = display !== EGL14.EGL_NO_DISPLAY && primarySurface !== EGL14.EGL_NO_SURFACE
+
+    /** 创建额外的窗口 Surface，返回 handle */
+    fun createWindowSurface(surface: Surface): Int {
+        val attribs = intArrayOf(EGL14.EGL_NONE)
+        val eglSurface = EGL14.eglCreateWindowSurface(display, config, surface, attribs, 0)
+        checkEglError("createWindowSurface(secondary)")
+        if (eglSurface === EGL14.EGL_NO_SURFACE) {
+            Log.e(TAG, "Failed to create secondary window surface")
+            return -1
+        }
+        val handle = nextHandle++
+        secondarySurfaces[handle] = eglSurface
+        return handle
+    }
+
+    /** 销毁指定的 secondary surface */
+    fun destroyWindowSurface(handle: Int) {
+        val eglSurface = secondarySurfaces.remove(handle) ?: return
+        EGL14.eglDestroySurface(display, eglSurface)
+    }
+
+    /** 切换当前渲染目标到指定 secondary surface */
+    fun makeCurrentSurface(handle: Int) {
+        val eglSurface = secondarySurfaces[handle] ?: return
+        if (!EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)) {
+            Log.e(TAG, "eglMakeCurrent failed for handle $handle")
+        }
+    }
+
+    /** Swap 指定 secondary surface */
+    fun swapBuffersSurface(handle: Int): Boolean {
+        val eglSurface = secondarySurfaces[handle] ?: return false
+        return EGL14.eglSwapBuffers(display, eglSurface)
+    }
 
     fun release() {
         if (display !== EGL14.EGL_NO_DISPLAY) {
             EGL14.eglMakeCurrent(
                 display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT
             )
-            if (eglSurface !== EGL14.EGL_NO_SURFACE) {
-                EGL14.eglDestroySurface(display, eglSurface)
+            for ((_, surface) in secondarySurfaces) {
+                EGL14.eglDestroySurface(display, surface)
+            }
+            secondarySurfaces.clear()
+            if (primarySurface !== EGL14.EGL_NO_SURFACE) {
+                EGL14.eglDestroySurface(display, primarySurface)
             }
             if (context !== EGL14.EGL_NO_CONTEXT) {
                 EGL14.eglDestroyContext(display, context)
@@ -96,7 +154,8 @@ class EglCore(surface: Surface) {
         }
         display = EGL14.EGL_NO_DISPLAY
         context = EGL14.EGL_NO_CONTEXT
-        eglSurface = EGL14.EGL_NO_SURFACE
+        primarySurface = EGL14.EGL_NO_SURFACE
+        config = null
     }
 
     private fun checkEglError(op: String) {

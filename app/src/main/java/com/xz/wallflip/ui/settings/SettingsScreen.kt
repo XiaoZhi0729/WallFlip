@@ -36,6 +36,7 @@ import com.xz.wallflip.domain.livewallpaper.LiveWallpaperHelper
 import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.service.KeepAliveService
+import com.xz.wallflip.util.PermissionHelper
 import com.xz.wallflip.ui.components.BlurredTopBar
 import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
@@ -62,6 +63,16 @@ fun SettingsScreen(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) {}
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            Toast.makeText(context, "定位权限已开启", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "定位权限已拒绝，日出日落将默认使用北京时间", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val backdrop = rememberTopBarBlurBackdrop()
     val scrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
@@ -168,9 +179,16 @@ fun SettingsScreen(
 
                     SwitchPreference(
                         title = "后台驻留服务",
-                        summary = "用于提高自动切换稳定性",
+                        summary = "使用常驻通知提高自动切换稳定性",
                         checked = backgroundServiceEnabled,
                         onCheckedChange = { enabled ->
+                            if (enabled && !PermissionHelper.hasNotificationPermission(context)) {
+                                Toast.makeText(context, "请先授予通知权限", Toast.LENGTH_SHORT).show()
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                return@SwitchPreference
+                            }
                             backgroundServiceEnabled = enabled
                             prefs.backgroundServiceEnabled = enabled
                             if (enabled) {
@@ -227,6 +245,10 @@ fun SettingsScreen(
                         title = "精确闹钟权限",
                         summary = "保证定时规则准点触发",
                         onClick = {
+                            if (PermissionHelper.canScheduleExactAlarms(context)) {
+                                Toast.makeText(context, "精确闹钟权限已开启", Toast.LENGTH_SHORT).show()
+                                return@ArrowPreference
+                            }
                             Toast.makeText(context, "请允许精确闹钟权限", Toast.LENGTH_SHORT).show()
                             val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
                                 data = Uri.fromParts("package", context.packageName, null)
@@ -239,10 +261,26 @@ fun SettingsScreen(
                         title = "通知权限",
                         summary = "显示壁纸切换结果",
                         onClick = {
+                            if (PermissionHelper.hasNotificationPermission(context)) {
+                                Toast.makeText(context, "通知权限已开启", Toast.LENGTH_SHORT).show()
+                                return@ArrowPreference
+                            }
                             Toast.makeText(context, "请允许通知权限", Toast.LENGTH_SHORT).show()
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
+                        }
+                    )
+
+                    ArrowPreference(
+                        title = "定位权限",
+                        summary = "获取日出日落时间需要位置信息",
+                        onClick = {
+                            if (PermissionHelper.hasLocationPermission(context)) {
+                                Toast.makeText(context, "定位权限已开启", Toast.LENGTH_SHORT).show()
+                                return@ArrowPreference
+                            }
+                            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                         }
                     )
                 }

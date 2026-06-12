@@ -55,9 +55,6 @@ class GlVideoRenderer {
     }
 
     fun drawFrame(stMatrix: FloatArray) {
-        GLES20.glClearColor(0f, 0f, 0f, 1f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-
         GLES20.glUseProgram(program)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)

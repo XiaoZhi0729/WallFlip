@@ -304,8 +304,7 @@ fun <T : Any> NavDisplay(
                                                 } ?: false
 
                                                 state.transition.appearance != NavItemAppearance.Entered ||
-                                                state.transition.isPredictiveBacking || 
-                                                state.backTransformation.isActive || 
+                                                state.backTransformation.isActive ||
                                                 isZoomTransformed || isSwipeTransformed
                                             }
                                         }

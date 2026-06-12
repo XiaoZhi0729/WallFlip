@@ -132,7 +132,8 @@ private sealed interface DragState {
         val scrollOffset: Offset,
         val itemBounds: Rect,
         val initialSlotOffset: IntOffset, // 记录拖拽开始时的视口偏移系坐标，用于完美的碰撞检测
-        val itemSize: IntSize
+        val itemSize: IntSize,
+        val touchPosition: Offset // 跟踪手指触摸位置，用于精确的滚动触发
     ) : DragState {
         val currentTopLeftStatic: Offset
             get() = Offset(
@@ -225,8 +226,8 @@ fun HomeScreen(
     )
     val dragShadowElevationPx = with(density) { 16.dp.toPx() }
     val settleShadowMaxDistancePx = with(density) { 360.dp.toPx() }
-    val dragAutoScrollEdgePx = with(density) { 108.dp.toPx() }
-    val dragAutoScrollMaxSpeedPx = with(density) { 1800.dp.toPx() }
+    val dragAutoScrollEdgePx = with(density) { 150.dp.toPx() } // 108 → 150：更大的加速区域
+    val dragAutoScrollMaxSpeedPx = with(density) { 2400.dp.toPx() } // 1800 → 2400：更快的最大速度
     val dragShadowShape = RoundedCornerShape(16.dp)
 
     // 新的状态管理（重构后）
@@ -304,7 +305,8 @@ fun HomeScreen(
             scrollOffset = Offset.Zero,
             itemBounds = itemBounds,
             initialSlotOffset = itemInfo.offset,
-            itemSize = itemInfo.size
+            itemSize = itemInfo.size,
+            touchPosition = touchOffset // 存储初始触摸位置
         )
     }
 
@@ -521,11 +523,7 @@ fun HomeScreen(
 
                 val scrollDelta = calculateAutoScrollDelta(
                     layoutInfo = gridState.layoutInfo,
-                    dragStartOffset = IntOffset(
-                        x = current.itemBounds.left.roundToInt(),
-                        y = current.itemBounds.top.roundToInt()
-                    ),
-                    dragOffset = current.dragOffset,
+                    touchPosition = current.touchPosition, // 改为使用存储的手指位置
                     draggedItemSize = IntSize(
                         width = current.itemBounds.width.roundToInt(),
                         height = current.itemBounds.height.roundToInt()
@@ -1460,8 +1458,7 @@ private fun calculateSelectionAutoScrollDelta(
 
 private fun calculateAutoScrollDelta(
     layoutInfo: LazyGridLayoutInfo,
-    dragStartOffset: IntOffset,
-    dragOffset: Offset,
+    touchPosition: Offset, // 改为使用手指位置
     draggedItemSize: IntSize,
     edgeThresholdPx: Float,
     maxSpeedPxPerSecond: Float,
@@ -1473,17 +1470,17 @@ private fun calculateAutoScrollDelta(
     val visibleBottom = layoutInfo.viewportEndOffset.toFloat()
     if (visibleBottom <= visibleTop) return 0f
 
-    val draggedTop = dragStartOffset.y + dragOffset.y
-    val draggedBottom = draggedTop + draggedItemSize.height
-    val topProximity = ((edgeThresholdPx - (draggedTop - visibleTop)) / edgeThresholdPx)
+    // 使用手指触摸位置而不是卡片位置
+    val fingerY = touchPosition.y
+    val topProximity = ((edgeThresholdPx - (fingerY - visibleTop)) / edgeThresholdPx)
         .coerceIn(0f, 1f)
-    val bottomProximity = ((edgeThresholdPx - (visibleBottom - draggedBottom)) / edgeThresholdPx)
+    val bottomProximity = ((edgeThresholdPx - (visibleBottom - fingerY)) / edgeThresholdPx)
         .coerceIn(0f, 1f)
     val velocity = when {
         bottomProximity > topProximity ->
-            bottomProximity * bottomProximity * maxSpeedPxPerSecond
+            bottomProximity * bottomProximity * bottomProximity * maxSpeedPxPerSecond // 三次曲线
         topProximity > 0f ->
-            -topProximity * topProximity * maxSpeedPxPerSecond
+            -topProximity * topProximity * topProximity * maxSpeedPxPerSecond // 三次曲线
         else -> 0f
     }
 

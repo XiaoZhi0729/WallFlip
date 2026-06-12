@@ -44,7 +44,7 @@ object LiveWallpaperState {
             .putString(KEY_LOCK_WALLPAPER_SOURCE, lockJson)
             .putString(KEY_DESKTOP_WALLPAPER_SOURCE, desktopJson)
             .putLong(KEY_UPDATE_TIMESTAMP, timestamp)
-            .apply()
+            .commit()
 
         val intent = Intent(LiveWallpaperUpdateReceiver.ACTION_WALLPAPER_UPDATED).apply {
             putExtra(LiveWallpaperUpdateReceiver.EXTRA_WALLPAPER_SOURCE_JSON, desktopJson)

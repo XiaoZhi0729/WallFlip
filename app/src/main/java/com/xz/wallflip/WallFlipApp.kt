@@ -10,6 +10,7 @@ import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.scheduler.ConfigurationChangeReceiver
 import com.xz.wallflip.domain.scheduler.TimeZoneChangeReceiver
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
+import com.xz.wallflip.util.LivePhotoCleanup
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 
@@ -34,6 +35,9 @@ class WallFlipApp : Application() {
             MainScope().launch {
                 val rules = repository.getEnabledRules()
                 scheduler.rescheduleAllRules(rules)
+
+                // 清理孤立的实况视频文件
+                LivePhotoCleanup.gc(this@WallFlipApp, repository)
             }
         }
     }

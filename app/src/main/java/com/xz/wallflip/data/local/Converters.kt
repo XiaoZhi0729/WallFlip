@@ -1,6 +1,7 @@
 package com.xz.wallflip.data.local
 
 import android.net.Uri
+import com.xz.wallflip.data.model.SlowMotionMode
 import com.xz.wallflip.data.model.TriggerCondition
 import com.xz.wallflip.data.model.WallpaperRule
 import com.xz.wallflip.data.model.WallpaperSource
@@ -34,8 +35,14 @@ object Converters {
             portraitTransform = entity.dayLockWallpaperPortraitTransform,
             landscapeTransform = entity.dayLockWallpaperLandscapeTransform,
             renderedCachePath = entity.dayLockWallpaperRenderedCachePath,
-            renderedLandscapeCachePath = entity.dayLockWallpaperRenderedLandscapeCachePath
-        ) ?: throw IllegalArgumentException("Day lock wallpaper type is invalid: ${entity.dayLockWallpaperType}")
+            renderedLandscapeCachePath = entity.dayLockWallpaperRenderedLandscapeCachePath,
+            livePhotoVideoFileName = entity.dayLockWallpaperLivePhotoVideoFileName,
+            livePhotoEnabled = entity.dayLockWallpaperLivePhotoEnabled,
+            imageWidth = entity.dayLockWallpaperImageWidth,
+            imageHeight = entity.dayLockWallpaperImageHeight,
+            isVideoWallpaper = entity.dayLockWallpaperIsVideoWallpaper,
+            slowMotionMode = entity.dayLockWallpaperSlowMotionMode
+        ) ?: WallpaperSource.SolidColor(android.graphics.Color.BLACK)
 
         val dayDesktop = parseWallpaper(
             type = entity.dayDesktopWallpaperType,
@@ -44,7 +51,13 @@ object Converters {
             portraitTransform = entity.dayDesktopWallpaperPortraitTransform,
             landscapeTransform = entity.dayDesktopWallpaperLandscapeTransform,
             renderedCachePath = entity.dayDesktopWallpaperRenderedCachePath,
-            renderedLandscapeCachePath = entity.dayDesktopWallpaperRenderedLandscapeCachePath
+            renderedLandscapeCachePath = entity.dayDesktopWallpaperRenderedLandscapeCachePath,
+            livePhotoVideoFileName = entity.dayDesktopWallpaperLivePhotoVideoFileName,
+            livePhotoEnabled = entity.dayDesktopWallpaperLivePhotoEnabled,
+            imageWidth = entity.dayDesktopWallpaperImageWidth,
+            imageHeight = entity.dayDesktopWallpaperImageHeight,
+            isVideoWallpaper = entity.dayDesktopWallpaperIsVideoWallpaper,
+            slowMotionMode = entity.dayDesktopWallpaperSlowMotionMode
         )
 
         val nightLock = parseWallpaper(
@@ -54,7 +67,13 @@ object Converters {
             portraitTransform = entity.nightLockWallpaperPortraitTransform,
             landscapeTransform = entity.nightLockWallpaperLandscapeTransform,
             renderedCachePath = entity.nightLockWallpaperRenderedCachePath,
-            renderedLandscapeCachePath = entity.nightLockWallpaperRenderedLandscapeCachePath
+            renderedLandscapeCachePath = entity.nightLockWallpaperRenderedLandscapeCachePath,
+            livePhotoVideoFileName = entity.nightLockWallpaperLivePhotoVideoFileName,
+            livePhotoEnabled = entity.nightLockWallpaperLivePhotoEnabled,
+            imageWidth = entity.nightLockWallpaperImageWidth,
+            imageHeight = entity.nightLockWallpaperImageHeight,
+            isVideoWallpaper = entity.nightLockWallpaperIsVideoWallpaper,
+            slowMotionMode = entity.nightLockWallpaperSlowMotionMode
         )
 
         val nightDesktop = parseWallpaper(
@@ -64,7 +83,13 @@ object Converters {
             portraitTransform = entity.nightDesktopWallpaperPortraitTransform,
             landscapeTransform = entity.nightDesktopWallpaperLandscapeTransform,
             renderedCachePath = entity.nightDesktopWallpaperRenderedCachePath,
-            renderedLandscapeCachePath = entity.nightDesktopWallpaperRenderedLandscapeCachePath
+            renderedLandscapeCachePath = entity.nightDesktopWallpaperRenderedLandscapeCachePath,
+            livePhotoVideoFileName = entity.nightDesktopWallpaperLivePhotoVideoFileName,
+            livePhotoEnabled = entity.nightDesktopWallpaperLivePhotoEnabled,
+            imageWidth = entity.nightDesktopWallpaperImageWidth,
+            imageHeight = entity.nightDesktopWallpaperImageHeight,
+            isVideoWallpaper = entity.nightDesktopWallpaperIsVideoWallpaper,
+            slowMotionMode = entity.nightDesktopWallpaperSlowMotionMode
         )
 
         return WallpaperRule(
@@ -94,12 +119,12 @@ object Converters {
             else -> Pair(null, null)
         }
 
-        val (dayLockType, dayLockUri, dayLockColor, dayLockTransform) = extractWallpaperFields(model.dayLockWallpaper)
-        val (dayDesktopType, dayDesktopUri, dayDesktopColor, dayDesktopTransform) = model.dayDesktopWallpaper?.let { extractWallpaperFields(it) }
+        val (dayLockType, dayLockUri, dayLockColor, dayLockImage) = extractWallpaperFields(model.dayLockWallpaper)
+        val (dayDesktopType, dayDesktopUri, dayDesktopColor, dayDesktopImage) = model.dayDesktopWallpaper?.let { extractWallpaperFields(it) }
             ?: Tuple4(null, null, null, null)
-        val (nightLockType, nightLockUri, nightLockColor, nightLockTransform) = model.nightLockWallpaper?.let { extractWallpaperFields(it) }
+        val (nightLockType, nightLockUri, nightLockColor, nightLockImage) = model.nightLockWallpaper?.let { extractWallpaperFields(it) }
             ?: Tuple4(null, null, null, null)
-        val (nightDesktopType, nightDesktopUri, nightDesktopColor, nightDesktopTransform) = model.nightDesktopWallpaper?.let { extractWallpaperFields(it) }
+        val (nightDesktopType, nightDesktopUri, nightDesktopColor, nightDesktopImage) = model.nightDesktopWallpaper?.let { extractWallpaperFields(it) }
             ?: Tuple4(null, null, null, null)
 
         return RuleEntity(
@@ -114,31 +139,55 @@ object Converters {
             dayLockWallpaperType = dayLockType!!,
             dayLockWallpaperUri = dayLockUri!!,
             dayLockWallpaperColor = dayLockColor,
-            dayLockWallpaperPortraitTransform = dayLockTransform?.portraitTransform?.toStorageString(),
-            dayLockWallpaperLandscapeTransform = dayLockTransform?.landscapeTransform?.toStorageString(),
-            dayLockWallpaperRenderedCachePath = dayLockTransform?.renderedCachePath,
-            dayLockWallpaperRenderedLandscapeCachePath = dayLockTransform?.renderedLandscapeCachePath,
+            dayLockWallpaperPortraitTransform = dayLockImage?.portraitTransform?.toStorageString(),
+            dayLockWallpaperLandscapeTransform = dayLockImage?.landscapeTransform?.toStorageString(),
+            dayLockWallpaperRenderedCachePath = dayLockImage?.renderedCachePath,
+            dayLockWallpaperRenderedLandscapeCachePath = dayLockImage?.renderedLandscapeCachePath,
+            dayLockWallpaperImageWidth = dayLockImage?.imageWidth ?: 0,
+            dayLockWallpaperImageHeight = dayLockImage?.imageHeight ?: 0,
+            dayLockWallpaperLivePhotoVideoFileName = dayLockImage?.livePhotoVideoFileName,
+            dayLockWallpaperLivePhotoEnabled = dayLockImage?.livePhotoEnabled ?: false,
+            dayLockWallpaperIsVideoWallpaper = dayLockImage?.isVideoWallpaper ?: false,
+            dayLockWallpaperSlowMotionMode = dayLockImage?.slowMotionMode?.name ?: "OPTICAL_FLOW",
             dayDesktopWallpaperType = dayDesktopType,
             dayDesktopWallpaperUri = dayDesktopUri,
             dayDesktopWallpaperColor = dayDesktopColor,
-            dayDesktopWallpaperPortraitTransform = dayDesktopTransform?.portraitTransform?.toStorageString(),
-            dayDesktopWallpaperLandscapeTransform = dayDesktopTransform?.landscapeTransform?.toStorageString(),
-            dayDesktopWallpaperRenderedCachePath = dayDesktopTransform?.renderedCachePath,
-            dayDesktopWallpaperRenderedLandscapeCachePath = dayDesktopTransform?.renderedLandscapeCachePath,
+            dayDesktopWallpaperPortraitTransform = dayDesktopImage?.portraitTransform?.toStorageString(),
+            dayDesktopWallpaperLandscapeTransform = dayDesktopImage?.landscapeTransform?.toStorageString(),
+            dayDesktopWallpaperRenderedCachePath = dayDesktopImage?.renderedCachePath,
+            dayDesktopWallpaperRenderedLandscapeCachePath = dayDesktopImage?.renderedLandscapeCachePath,
+            dayDesktopWallpaperImageWidth = dayDesktopImage?.imageWidth ?: 0,
+            dayDesktopWallpaperImageHeight = dayDesktopImage?.imageHeight ?: 0,
+            dayDesktopWallpaperLivePhotoVideoFileName = dayDesktopImage?.livePhotoVideoFileName,
+            dayDesktopWallpaperLivePhotoEnabled = dayDesktopImage?.livePhotoEnabled ?: false,
+            dayDesktopWallpaperIsVideoWallpaper = dayDesktopImage?.isVideoWallpaper ?: false,
+            dayDesktopWallpaperSlowMotionMode = dayDesktopImage?.slowMotionMode?.name ?: "OPTICAL_FLOW",
             nightLockWallpaperType = nightLockType,
             nightLockWallpaperUri = nightLockUri,
             nightLockWallpaperColor = nightLockColor,
-            nightLockWallpaperPortraitTransform = nightLockTransform?.portraitTransform?.toStorageString(),
-            nightLockWallpaperLandscapeTransform = nightLockTransform?.landscapeTransform?.toStorageString(),
-            nightLockWallpaperRenderedCachePath = nightLockTransform?.renderedCachePath,
-            nightLockWallpaperRenderedLandscapeCachePath = nightLockTransform?.renderedLandscapeCachePath,
+            nightLockWallpaperPortraitTransform = nightLockImage?.portraitTransform?.toStorageString(),
+            nightLockWallpaperLandscapeTransform = nightLockImage?.landscapeTransform?.toStorageString(),
+            nightLockWallpaperRenderedCachePath = nightLockImage?.renderedCachePath,
+            nightLockWallpaperRenderedLandscapeCachePath = nightLockImage?.renderedLandscapeCachePath,
+            nightLockWallpaperImageWidth = nightLockImage?.imageWidth ?: 0,
+            nightLockWallpaperImageHeight = nightLockImage?.imageHeight ?: 0,
+            nightLockWallpaperLivePhotoVideoFileName = nightLockImage?.livePhotoVideoFileName,
+            nightLockWallpaperLivePhotoEnabled = nightLockImage?.livePhotoEnabled ?: false,
+            nightLockWallpaperIsVideoWallpaper = nightLockImage?.isVideoWallpaper ?: false,
+            nightLockWallpaperSlowMotionMode = nightLockImage?.slowMotionMode?.name ?: "OPTICAL_FLOW",
             nightDesktopWallpaperType = nightDesktopType,
             nightDesktopWallpaperUri = nightDesktopUri,
             nightDesktopWallpaperColor = nightDesktopColor,
-            nightDesktopWallpaperPortraitTransform = nightDesktopTransform?.portraitTransform?.toStorageString(),
-            nightDesktopWallpaperLandscapeTransform = nightDesktopTransform?.landscapeTransform?.toStorageString(),
-            nightDesktopWallpaperRenderedCachePath = nightDesktopTransform?.renderedCachePath,
-            nightDesktopWallpaperRenderedLandscapeCachePath = nightDesktopTransform?.renderedLandscapeCachePath,
+            nightDesktopWallpaperPortraitTransform = nightDesktopImage?.portraitTransform?.toStorageString(),
+            nightDesktopWallpaperLandscapeTransform = nightDesktopImage?.landscapeTransform?.toStorageString(),
+            nightDesktopWallpaperRenderedCachePath = nightDesktopImage?.renderedCachePath,
+            nightDesktopWallpaperRenderedLandscapeCachePath = nightDesktopImage?.renderedLandscapeCachePath,
+            nightDesktopWallpaperImageWidth = nightDesktopImage?.imageWidth ?: 0,
+            nightDesktopWallpaperImageHeight = nightDesktopImage?.imageHeight ?: 0,
+            nightDesktopWallpaperLivePhotoVideoFileName = nightDesktopImage?.livePhotoVideoFileName,
+            nightDesktopWallpaperLivePhotoEnabled = nightDesktopImage?.livePhotoEnabled ?: false,
+            nightDesktopWallpaperIsVideoWallpaper = nightDesktopImage?.isVideoWallpaper ?: false,
+            nightDesktopWallpaperSlowMotionMode = nightDesktopImage?.slowMotionMode?.name ?: "OPTICAL_FLOW",
             latitude = latitude,
             longitude = longitude,
             sortOrder = model.sortOrder,
@@ -154,7 +203,13 @@ object Converters {
         portraitTransform: String?,
         landscapeTransform: String?,
         renderedCachePath: String?,
-        renderedLandscapeCachePath: String?
+        renderedLandscapeCachePath: String?,
+        livePhotoVideoFileName: String? = null,
+        livePhotoEnabled: Boolean = false,
+        imageWidth: Int = 0,
+        imageHeight: Int = 0,
+        isVideoWallpaper: Boolean = false,
+        slowMotionMode: String = "OPTICAL_FLOW",
     ): WallpaperSource? {
         return when (type) {
             "local" -> WallpaperSource.LocalImage(
@@ -162,7 +217,13 @@ object Converters {
                 portraitTransform = transformFromString(portraitTransform),
                 landscapeTransform = transformFromString(landscapeTransform),
                 renderedCachePath = renderedCachePath,
-                renderedLandscapeCachePath = renderedLandscapeCachePath
+                renderedLandscapeCachePath = renderedLandscapeCachePath,
+                livePhotoVideoFileName = livePhotoVideoFileName,
+                livePhotoEnabled = livePhotoEnabled,
+                imageWidth = imageWidth,
+                imageHeight = imageHeight,
+                isVideoWallpaper = isVideoWallpaper,
+                slowMotionMode = SlowMotionMode.entries.firstOrNull { it.name == slowMotionMode } ?: SlowMotionMode.OPTICAL_FLOW,
             )
             "url" -> WallpaperSource.NetworkImage(url = uri ?: "")
             "color" -> WallpaperSource.SolidColor(color = color ?: 0)
@@ -215,6 +276,6 @@ object Converters {
         return "$scale,$offsetX,$offsetY,$rotationDegrees,$blurRadius,$brightness"
     }
 
-    private data class Tuple5<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
     private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+    private data class Tuple5<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
 }

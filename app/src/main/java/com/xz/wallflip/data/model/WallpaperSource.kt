@@ -12,7 +12,13 @@ sealed class WallpaperSource {
         val portraitTransform: WallpaperTransform = WallpaperTransform.Default,
         val landscapeTransform: WallpaperTransform = WallpaperTransform.Default,
         val renderedCachePath: String? = null,
-        val renderedLandscapeCachePath: String? = null
+        val renderedLandscapeCachePath: String? = null,
+        val livePhotoVideoFileName: String? = null,
+        val livePhotoEnabled: Boolean = false,
+        val imageWidth: Int = 0,
+        val imageHeight: Int = 0,
+        val isVideoWallpaper: Boolean = false,
+        val slowMotionMode: SlowMotionMode = SlowMotionMode.OPTICAL_FLOW,
     ) : WallpaperSource() {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -21,7 +27,13 @@ sealed class WallpaperSource {
                    portraitTransform == other.portraitTransform &&
                    landscapeTransform == other.landscapeTransform &&
                    renderedCachePath == other.renderedCachePath &&
-                   renderedLandscapeCachePath == other.renderedLandscapeCachePath
+                   renderedLandscapeCachePath == other.renderedLandscapeCachePath &&
+                   livePhotoVideoFileName == other.livePhotoVideoFileName &&
+                   livePhotoEnabled == other.livePhotoEnabled &&
+                   imageWidth == other.imageWidth &&
+                   imageHeight == other.imageHeight &&
+                   isVideoWallpaper == other.isVideoWallpaper &&
+                   slowMotionMode == other.slowMotionMode
         }
 
         override fun hashCode(): Int {
@@ -30,6 +42,12 @@ sealed class WallpaperSource {
             result = 31 * result + landscapeTransform.hashCode()
             result = 31 * result + (renderedCachePath?.hashCode() ?: 0)
             result = 31 * result + (renderedLandscapeCachePath?.hashCode() ?: 0)
+            result = 31 * result + (livePhotoVideoFileName?.hashCode() ?: 0)
+            result = 31 * result + livePhotoEnabled.hashCode()
+            result = 31 * result + imageWidth
+            result = 31 * result + imageHeight
+            result = 31 * result + isVideoWallpaper.hashCode()
+            result = 31 * result + slowMotionMode.hashCode()
             return result
         }
     }
@@ -40,6 +58,9 @@ sealed class WallpaperSource {
     @Serializable
     data class SolidColor(val color: Int) : WallpaperSource()
 }
+
+@Serializable
+enum class SlowMotionMode { OPTICAL_FLOW }
 
 @Serializable
 data class WallpaperTransform(

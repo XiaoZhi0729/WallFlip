@@ -4,11 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints // 捕获小卡片的物理像素宽高
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -21,7 +23,7 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.FilterQuality // 强开双线性过滤消除马赛克
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -31,7 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import coil3.request.ImageRequest // 拦截 Coil 解码尺寸
+import coil3.request.ImageRequest
 import com.xz.wallflip.data.model.WallpaperSource
 import com.xz.wallflip.data.model.WallpaperTransform
 import java.io.File
@@ -107,10 +109,71 @@ fun WallpaperThumbnail(
                         filterQuality = FilterQuality.Low
                     )
                 } else if (useTransform) {
-                    TransformedWallpaperImage(
-                        model = source.uri,
-                        transform = activeTransform
-                    )
+                    val density = LocalDensity.current
+                    val blurRadiusInt = activeTransform.blurRadius.roundToInt()
+                    val (targetRes, blurDp) = when {
+                        blurRadiusInt <= 0  -> -1 to 0f
+                        blurRadiusInt <= 6  -> 300 to 6f
+                        blurRadiusInt <= 12 -> 150 to 16f
+                        blurRadiusInt <= 18 -> 80 to 28f
+                        else                -> 40 to 48f
+                    }
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val containerWidth = constraints.maxWidth
+                        val containerHeight = constraints.maxHeight
+                        val imgW = source.imageWidth
+                        val imgH = source.imageHeight
+                        val hasImageSize = imgW > 0 && imgH > 0
+                        val baseScale = if (hasImageSize) {
+                            maxOf(containerWidth.toFloat() / imgW, containerHeight.toFloat() / imgH)
+                        } else 1f
+                        val drawnWidthPx = if (hasImageSize) imgW * baseScale else containerWidth.toFloat()
+                        val drawnHeightPx = if (hasImageSize) imgH * baseScale else containerHeight.toFloat()
+                        val drawnWidth = with(density) { drawnWidthPx.toDp() }
+                        val drawnHeight = with(density) { drawnHeightPx.toDp() }
+                        val context = LocalContext.current
+                        val finalModel = remember(source.uri, targetRes, drawnWidthPx, drawnHeightPx) {
+                            if (targetRes > 0 && drawnWidthPx > 0f && drawnHeightPx > 0f) {
+                                val ratio = drawnHeightPx / drawnWidthPx
+                                ImageRequest.Builder(context)
+                                    .data(source.uri)
+                                    .size(targetRes, (targetRes * ratio).roundToInt().coerceAtLeast(1))
+                                    .scale(coil3.size.Scale.FILL)
+                                    .build()
+                            } else {
+                                ImageRequest.Builder(context)
+                                    .data(source.uri)
+                                    .size(containerWidth.coerceAtLeast(1), containerHeight.coerceAtLeast(1))
+                                    .scale(coil3.size.Scale.FILL)
+                                    .build()
+                            }
+                        }
+                        AsyncImage(
+                            model = finalModel,
+                            contentDescription = "壁纸预览",
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .requiredWidth(drawnWidth)
+                                .requiredHeight(drawnHeight)
+                                .graphicsLayer {
+                                    scaleX = activeTransform.scale.coerceAtLeast(1f)
+                                    scaleY = activeTransform.scale.coerceAtLeast(1f)
+                                    // 只有知道图片原始尺寸时才应用平移，否则图片尺寸=容器尺寸，平移会露出空白
+                                    if (hasImageSize) {
+                                        translationX = activeTransform.offsetX * containerWidth.toFloat()
+                                        translationY = activeTransform.offsetY * containerHeight.toFloat()
+                                    }
+                                    rotationZ = activeTransform.rotationDegrees
+                                    renderEffect = if (blurDp > 0f) {
+                                        val blurPx = with(density) { blurDp.dp.toPx() }
+                                        BlurEffect(radiusX = blurPx, radiusY = blurPx, edgeTreatment = TileMode.Clamp)
+                                    } else null
+                                },
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Low,
+                            colorFilter = if (activeTransform.brightness != 0f) ColorFilter.colorMatrix(brightnessColorMatrix(activeTransform.brightness)) else null
+                        )
+                    }
                 } else {
                     AsyncImage(
                         model = source.uri,

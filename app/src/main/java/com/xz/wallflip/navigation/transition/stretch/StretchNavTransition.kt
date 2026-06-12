@@ -53,7 +53,8 @@ class StretchNavTransition(
     @Composable
     override fun Content(topProgress: Float, content: @Composable () -> Unit) {
         val elementKey = sharedElementKey
-        
+        val deviceCornerPx = com.xz.wallflip.navigation.ui.rememberDeviceCornerRadiusPx()
+
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -133,7 +134,7 @@ class StretchNavTransition(
                                 }
                                 
                                 val safeSourceCorner = sharedState.sharedElementCorners[elementKey] ?: 0f
-                                val curCorner = safeSourceCorner * (1f - t) + 35.dp.toPx() * t
+                                val curCorner = safeSourceCorner * (1f - t) + deviceCornerPx * t
                                 val shapeCornerPx = if (uniformScale > 0f) curCorner / uniformScale else 0f
                                 
                                 shape = object : Shape {
@@ -162,7 +163,7 @@ class StretchNavTransition(
                         content() 
                     }
 
-                    if (sharedContent != null) {
+                    if (sharedContent != null && topProgress > 0f) {
                         Box(
                             modifier = Modifier
                                 .layout { measurable, constraints ->
@@ -197,7 +198,7 @@ class StretchNavTransition(
                                     translationY = curCy - size.height / 2f
                                     
                                     val safeSourceCorner = sharedState.sharedElementCorners[elementKey] ?: 0f
-                                    val curCorner = safeSourceCorner * (1f - tP) + 35.dp.toPx() * tP
+                                    val curCorner = safeSourceCorner * (1f - tP) + deviceCornerPx * tP
                                     shape = RoundedCornerShape(curCorner)
                                     clip = true
                                 }
@@ -217,7 +218,7 @@ class StretchNavTransition(
                                     NavDirection.Right -> translationX = -size.width * topProgress
                                 }
                                 
-                                val maxRadiusPx = 35.dp.toPx()
+                                val maxRadiusPx = deviceCornerPx
                                 val cornerFactor = (topProgress / 0.05f).coerceIn(0f, 1f)
                                 val curCorner = maxRadiusPx * cornerFactor
                                 shape = RoundedCornerShape(curCorner)
@@ -245,7 +246,7 @@ class StretchNavTransition(
                                 NavDirection.Right -> translationX = -size.width * topProgress
                             }
                             
-                            val maxRadiusPx = 35.dp.toPx()
+                            val maxRadiusPx = deviceCornerPx
                             val cornerFactor = (topProgress / 0.05f).coerceIn(0f, 1f)
                             val curCorner = maxRadiusPx * cornerFactor
                             shape = RoundedCornerShape(curCorner)

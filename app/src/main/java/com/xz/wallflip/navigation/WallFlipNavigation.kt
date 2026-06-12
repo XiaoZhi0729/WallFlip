@@ -17,9 +17,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.xz.wallflip.BuildConfig
+
 import com.xz.wallflip.data.preferences.AppPreferences
 import com.xz.wallflip.data.model.WallpaperMode
 import com.xz.wallflip.data.repository.RuleRepository
@@ -59,7 +66,7 @@ sealed class Screen {
     data class RuleEditor(val ruleId: Long?, val sharedKey: String? = null) : Screen()
     data class WallpaperDualCropEditor(
         val ruleId: Long?,
-        val mode: WallpaperMode,
+        val initialMode: WallpaperMode,
         val initialPage: Int,
         val sharedKey: String? = null
     ) : Screen()
@@ -89,7 +96,6 @@ fun WallFlipNavigation(
         ).apply {
             val initialScreen = when {
                 prefs.isFirstLaunch -> Screen.WelcomeIntro
-                prefs.lastSeenVersionCode < BuildConfig.VERSION_CODE -> Screen.WelcomeUpdate
                 else -> Screen.Home()
             }
             push(
@@ -141,7 +147,15 @@ fun WallFlipNavigation(
                         NavSharedElement(
                             key = "fab_add_rule",
                             cornerRadius = 28.dp,
-                            modifier = Modifier.size(56.dp)
+                            modifier = Modifier
+                                .size(56.dp)
+                                .graphicsLayer { }
+                                .fabShadow(
+                                    color = MiuixTheme.colorScheme.primary.copy(alpha = 0.5f),
+                                    borderRadius = 28.dp,
+                                    blurRadius = 20.dp,
+                                    offsetY = 8.dp
+                                )
                         ) {
                             Box(
                                 modifier = Modifier
@@ -182,28 +196,36 @@ fun WallFlipNavigation(
             }
 
             is Screen.WallpaperDualCropEditor -> {
-                val viewModel = if (screen.ruleId != null) {
-                    val editorViewModel = activeDraftRuleViewModel?.takeIf { it.ruleId == screen.ruleId }
-                    remember(screen.ruleId, editorViewModel, screen.mode) {
-                        WallpaperDualCropViewModel(repository, scheduler, screen.ruleId, screen.mode, editorViewModel)
+                val editorVm = activeDraftRuleViewModel?.takeIf { it.ruleId == screen.ruleId }
+                val dayVm: WallpaperDualCropViewModel? = if (screen.ruleId != null) {
+                    remember(screen.ruleId, editorVm) {
+                        WallpaperDualCropViewModel(repository, scheduler, screen.ruleId, WallpaperMode.DAY, editorVm)
                     }
                 } else {
                     val draft = activeDraftRuleViewModel
-                    remember(draft, screen.mode) {
-                        if (draft != null) {
-                            WallpaperDualCropViewModel(draft, screen.mode)
-                        } else {
-                            null
-                        }
+                    remember(draft) {
+                        draft?.let { WallpaperDualCropViewModel(it, WallpaperMode.DAY) }
                     }
                 }
-
-                if (viewModel != null) {
+                val nightVm: WallpaperDualCropViewModel? = if (screen.ruleId != null) {
+                    remember(screen.ruleId, editorVm) {
+                        WallpaperDualCropViewModel(repository, scheduler, screen.ruleId, WallpaperMode.NIGHT, editorVm)
+                    }
+                } else {
+                    val draft = activeDraftRuleViewModel
+                    remember(draft) {
+                        draft?.let { WallpaperDualCropViewModel(it, WallpaperMode.NIGHT) }
+                    }
+                }
+                if (dayVm != null && nightVm != null) {
                     WallpaperDualCropEditor(
                         nav = navPath,
-                        viewModel = viewModel,
+                        dayViewModel = dayVm,
+                        nightViewModel = nightVm,
+                        initialMode = screen.initialMode,
                         initialPage = screen.initialPage,
-                        mode = screen.mode
+                        ruleId = screen.ruleId,
+                        sharedKey = screen.sharedKey
                     )
                 }
             }
@@ -225,5 +247,35 @@ fun WallFlipNavigation(
                 nav = navPath
             )
         }
+    }
+}
+
+private fun Modifier.fabShadow(
+    color: Color,
+    borderRadius: Dp = 28.dp,
+    blurRadius: Dp = 16.dp,
+    offsetY: Dp = 6.dp,
+    spread: Dp = 0.dp
+) = this.drawBehind {
+    drawIntoCanvas { canvas ->
+        val paint = android.graphics.Paint().apply {
+            isAntiAlias = true
+            this.color = android.graphics.Color.TRANSPARENT
+            setShadowLayer(
+                blurRadius.toPx(),
+                0f,
+                offsetY.toPx(),
+                color.toArgb()
+            )
+        }
+        canvas.nativeCanvas.drawRoundRect(
+            spread.toPx(),
+            spread.toPx(),
+            size.width - spread.toPx(),
+            size.height - spread.toPx(),
+            borderRadius.toPx(),
+            borderRadius.toPx(),
+            paint
+        )
     }
 }

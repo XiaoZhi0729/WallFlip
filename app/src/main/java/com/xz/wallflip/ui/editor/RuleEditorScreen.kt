@@ -3,6 +3,7 @@ package com.xz.wallflip.ui.editor
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -15,10 +16,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,8 +62,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
@@ -76,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xz.wallflip.data.model.WallpaperMode
 import com.xz.wallflip.data.model.WallpaperSource
+import com.xz.wallflip.R
 import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.navigation.ui.NavSharedElement
@@ -125,6 +136,8 @@ fun RuleEditorScreen(
     val sunriseOffset by viewModel.sunriseOffset.collectAsState()
     val sunsetOffset by viewModel.sunsetOffset.collectAsState()
     val todayPreview by viewModel.todayPreview.collectAsState()
+    val dayTopIsLock by viewModel.dayTopIsLock.collectAsState()
+    val nightTopIsLock by viewModel.nightTopIsLock.collectAsState()
     val lockScreenChangeEnabled by viewModel.lockScreenChangeEnabled.collectAsState()
 
     val context = LocalContext.current
@@ -173,13 +186,9 @@ fun RuleEditorScreen(
         }
     }
 
-    BackHandler {
-        if (viewModel.hasChanges()) {
-            unsavedDialogMounted = true
-            showUnsavedDialog = true
-        } else {
-            nav.pop()
-        }
+    BackHandler(enabled = viewModel.hasChanges()) {
+        unsavedDialogMounted = true
+        showUnsavedDialog = true
     }
 
     Scaffold(
@@ -239,6 +248,8 @@ fun RuleEditorScreen(
                         val sharedKeyDayLock = "wallpaper_picker_day_${viewModel.ruleId ?: "new"}_lock"
                         val sharedKeyDayDesktop = "wallpaper_picker_day_${viewModel.ruleId ?: "new"}_desktop"
                         StackedWallpaperPickerCard(
+                            topIsLock = dayTopIsLock,
+                            onTopIsLockChange = { viewModel.updateDayTopIsLock(it) },
                             lockSource = dayLockWallpaper,
                             desktopSource = dayDesktopWallpaper,
                             label = "浅色模式",
@@ -252,7 +263,7 @@ fun RuleEditorScreen(
                                 nav.push(
                                     item = com.xz.wallflip.navigation.Screen.WallpaperDualCropEditor(
                                         ruleId = viewModel.ruleId,
-                                        mode = WallpaperMode.DAY,
+                                        initialMode = WallpaperMode.DAY,
                                         initialPage = initialPage,
                                         sharedKey = key
                                     ),
@@ -266,6 +277,8 @@ fun RuleEditorScreen(
                         val sharedKeyNightLock = "wallpaper_picker_night_${viewModel.ruleId ?: "new"}_lock"
                         val sharedKeyNightDesktop = "wallpaper_picker_night_${viewModel.ruleId ?: "new"}_desktop"
                         StackedWallpaperPickerCard(
+                            topIsLock = nightTopIsLock,
+                            onTopIsLockChange = { viewModel.updateNightTopIsLock(it) },
                             lockSource = nightLockWallpaper,
                             desktopSource = nightDesktopWallpaper,
                             label = "深色模式",
@@ -279,7 +292,7 @@ fun RuleEditorScreen(
                                 nav.push(
                                     item = com.xz.wallflip.navigation.Screen.WallpaperDualCropEditor(
                                         ruleId = viewModel.ruleId,
-                                        mode = WallpaperMode.NIGHT,
+                                        initialMode = WallpaperMode.NIGHT,
                                         initialPage = initialPage,
                                         sharedKey = key
                                     ),
@@ -669,7 +682,7 @@ fun RuleEditorScreen(
     WindowBottomSheet(
         show = editingTimeType != null,
         backgroundColor = if (!isSystemInDarkTheme()) androidx.compose.ui.graphics.Color(0xFFFFFFFF)
-            else MiuixTheme.colorScheme.background,
+        else MiuixTheme.colorScheme.background,
         title = if (lastEditingTimeType == TimeType.START) "开始时间" else "结束时间",
         startAction = {
             IconButton(onClick = { editingTimeType = null }) {
@@ -724,6 +737,8 @@ fun RuleEditorScreen(
 
 @Composable
 private fun StackedWallpaperPickerCard(
+    topIsLock: Boolean,
+    onTopIsLockChange: (Boolean) -> Unit,
     lockSource: WallpaperSource?,
     desktopSource: WallpaperSource?,
     label: String,
@@ -737,7 +752,7 @@ private fun StackedWallpaperPickerCard(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val context = LocalContext.current
-    var topIsLock by rememberSaveable { mutableStateOf(true) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     val effectiveLock = lockSource ?: desktopSource
     val effectiveDesktop = desktopSource ?: lockSource
@@ -757,6 +772,19 @@ private fun StackedWallpaperPickerCard(
     val peekHeightDp = 30.dp
 
     val scrollOffset = remember { Animatable(0f) }
+    val pressScale = remember { Animatable(1f) }
+    val cardCFadeIn = remember { Animatable(0f) }  // Card C 淡入动画（0 = 不可见，1 = 完全可见）
+    val cardCEnterScale = remember { Animatable(1f) }  // Card C 缩放动画（从小到大）
+    val cardCEnterOffset = remember { Animatable(0f) }  // Card C 位移动画（从上到下，单位 dp）
+    var instantVelocity by remember { mutableFloatStateOf(0f) }
+    var halfwayHapticFired by remember { mutableStateOf(false) }
+
+    val currentTopIsLock by rememberUpdatedState(topIsLock)
+    val currentOnTopIsLockChange by rememberUpdatedState(onTopIsLockChange)
+
+    LaunchedEffect(topIsLock) {
+        scrollOffset.snapTo(0f)
+    }
 
     fun bottomRestY(): Float {
         return if (containerHeightPx > 0) peekHeightDp.value else 0f
@@ -766,26 +794,73 @@ private fun StackedWallpaperPickerCard(
     val containerHeight = containerHeightDp.value
     val progress = if (containerHeight > 0) (abs(scrollOffset.value) / containerHeight).coerceIn(0f, 1f) else 0f
 
+    // 「软嫩」缓动：类 iOS easeInOutCubic，中段快两端缓，无弹性过冲
+    val softEasing = CubicBezierEasing(0.37f, 0f, 0.63f, 1f)
+    val easedProgress = softEasing.transform(progress)
+
+    // 接班层专用缓动：偏 easeOut，前段跟手、后段轻柔落定
+    val receiveEasing = CubicBezierEasing(0.25f, 0f, 0.25f, 1f)
+    val receiveProgress = receiveEasing.transform(progress)
+
     // 1. 最上层（Card A - 响应滑出，同步缩小淡出）
     val topTransYVal = scrollOffset.value
-    val topScaleVal = 1f - 0.15f * progress
-    val topAlphaVal = if (progress < 0.7f) 1f else 1f - ((progress - 0.7f) / 0.3f)
+    // 缩放跟随 easedProgress，幅度克制（8%），顶部锚点
+    val topScaleVal = 1f - 0.08f * easedProgress
+    // 从 progress=0.55 开始淡出，区间拉宽到 0.45，退出更从容不突兀
+    val topAlphaVal = if (progress >= 1f) 0f else if (progress < 0.55f) 1f else {
+        val fadeProgress = (progress - 0.55f) / 0.45f
+        1f - softEasing.transform(fadeProgress.coerceIn(0f, 1f))
+    }
 
-    // 2. 中层（Card B - 响应放大接班）
-    val botTransYVal = bottomRestY() * (1f - progress)
-    val botScaleVal = bottomRestScale + (1f - bottomRestScale) * progress
+    // 2. 中层（Card B - 响应放大接班，用接班曲线）
+    val botTransYVal = bottomRestY() * (1f - receiveProgress)
+    val botScaleVal = bottomRestScale + (1f - bottomRestScale) * receiveProgress
 
     // 中层透明度与暗度控制
     val botAlphaVal = 1f
-    // Card B 的 scrim：静止时 0.4，随 progress 推进逐渐退到 0
-    val botScrimAlphaVal = 0.4f * (1f - progress)
+    val botScrimAlphaVal = if (progress >= 1f) 0f else run {
+        val t = 1f - receiveProgress
+        t * t * (2f - t) * 0.35f
+    }
 
-    // 3. 最底层（Card C - 随着上滑在底部无缝显现的新底衬）
-    val newBotTransYVal = bottomRestY()
-    val newBotScaleVal = bottomRestScale
-    val newBotAlphaVal = 0.5f * progress
-    // Card C 的 scrim 随 progress 从 0 增长到 0.4，动画结束时正好等于新 Card B 的初始压暗，无跳变
-    val newBotScrimAlphaVal = 0.4f * progress
+    // 3. 最底层（Card C - 等 Card A 完全离开后再弹出）
+    // Y 轴位移：静止时应用入场动画偏移，动画时使用固定偏移
+    val newBotTransYVal = if (progress > 0f) {
+        bottomRestY()
+    } else {
+        bottomRestY() + cardCEnterOffset.value
+    }
+    // 缩放：静止时应用入场动画缩放，动画时使用固定缩放
+    val newBotScaleVal = if (progress > 0f) {
+        bottomRestScale
+    } else {
+        bottomRestScale * cardCEnterScale.value
+    }
+    // Card C 在 progress > 0.9 时才出现（Card A 基本离屏）
+    val cardCProgress = if (progress > 0.9f) {
+        ((progress - 0.9f) / 0.1f).coerceIn(0f, 1f)
+    } else 0f
+
+    // Card C 的透明度：结合动画进度和淡入动画
+    val newBotAlphaVal = if (progress > 0f) {
+        cardCProgress  // 动画时逐渐完全出现
+    } else {
+        cardCFadeIn.value  // 静止时使用淡入动画值
+    }
+
+    // Card C 的压暗：动画时固定 0.5，静止时固定 0.35 随 cardCFadeIn 淡入
+    val newBotScrimAlphaVal = if (progress > 0f) {
+        0.35f * cardCProgress  // 动画时压暗逐渐达到目标值 0.35
+    } else {
+        // 静止时 Card C 是最底层，目标压暗固定 0.35，随 cardCFadeIn 淡入
+        // 不读 animatable 残值，避免 swap 前后跳变
+        0.35f * cardCFadeIn.value
+    }
+
+    // ─── 卡片旋转和位移 ───
+    val dragProgress = if (containerHeightDp.value > 0) {
+        (abs(scrollOffset.value) / containerHeightDp.value).coerceIn(0f, 1f)
+    } else 0f
 
     // ─── 明暗自适应文字颜色 ───
     val lockLuminance by produceState(-1f, effectiveLock) {
@@ -796,6 +871,15 @@ private fun StackedWallpaperPickerCard(
     }
     val lockIsLight = lockLuminance > 140f
     val desktopIsLight = desktopLuminance > 140f
+
+    val lockIconLuminance by produceState(-1f, effectiveLock) {
+        value = withContext(Dispatchers.IO) { computeBottomEndLuminance(context, effectiveLock) }
+    }
+    val desktopIconLuminance by produceState(-1f, effectiveDesktop) {
+        value = withContext(Dispatchers.IO) { computeBottomEndLuminance(context, effectiveDesktop) }
+    }
+    val lockIconIsLight = lockIconLuminance > 140f
+    val desktopIconIsLight = desktopIconLuminance > 140f
 
     val lockTextColor by animateColorAsState(
         targetValue = if (lockIsLight) androidx.compose.ui.graphics.Color(0xFF222222).copy(alpha = 0.8f)
@@ -808,6 +892,19 @@ private fun StackedWallpaperPickerCard(
         else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f),
         animationSpec = tween(durationMillis = 300),
         label = "desktopTextColor"
+    )
+
+    val lockIconTint by animateColorAsState(
+        targetValue = if (lockIconIsLight) androidx.compose.ui.graphics.Color(0xFF222222).copy(alpha = 0.8f)
+        else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f),
+        animationSpec = tween(durationMillis = 300),
+        label = "lockIconTint"
+    )
+    val desktopIconTint by animateColorAsState(
+        targetValue = if (desktopIconIsLight) androidx.compose.ui.graphics.Color(0xFF222222).copy(alpha = 0.8f)
+        else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f),
+        animationSpec = tween(durationMillis = 300),
+        label = "desktopIconTint"
     )
 
     // ─── UI ───
@@ -824,50 +921,118 @@ private fun StackedWallpaperPickerCard(
                 .pointerInput(showStack, containerHeightPx) {
                     if (!showStack || containerHeightPx == 0) return@pointerInput
 
-                    // 遵循前度设定：5% 触发灵敏阈值，微操即滑出
                     val thresholdVal = containerHeightDp.value * 0.05f
 
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            scope.launch { scrollOffset.stop() }
-                        },
-                        onVerticalDrag = { _, amount ->
-                            val deltaDp = amount / density.density
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        scope.launch { scrollOffset.stop() }
+                        halfwayHapticFired = false
+
+                        // 按压反馈：轻微缩小
+                        scope.launch {
+                            pressScale.animateTo(
+                                targetValue = 0.98f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            )
+                        }
+
+                        val velocityTracker = VelocityTracker()
+                        velocityTracker.addPointerInputChange(down)
+
+                        var lastChangeTime = System.currentTimeMillis()
+
+                        var dragConsumed = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+
+                            velocityTracker.addPointerInputChange(change)
+                            val deltaDp = (change.position.y - change.previousPosition.y) / density.density
                             val maxUp = -containerHeightDp.value * 1.2f
-                            scope.launch {
-                                val newValue = (scrollOffset.value + deltaDp).coerceIn(maxUp, 0f)
-                                scrollOffset.snapTo(newValue)
+                            val newValue = (scrollOffset.value + deltaDp).coerceIn(maxUp, 0f)
+                            scope.launch { scrollOffset.snapTo(newValue) }
+
+                            // 实时速度追踪
+                            val currentTime = System.currentTimeMillis()
+                            val timeDelta = (currentTime - lastChangeTime).coerceAtLeast(1)
+                            instantVelocity = (deltaDp / timeDelta * 1000f).coerceIn(-5000f, 5000f)
+                            lastChangeTime = currentTime
+
+                            // 触觉反馈：progress 过 0.5 时触发 LightImpact
+                            val progress = if (containerHeightDp.value > 0) {
+                                abs(scrollOffset.value) / containerHeightDp.value
+                            } else 0f
+                            if (!halfwayHapticFired && progress >= 0.5f) {
+                                halfwayHapticFired = true
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             }
-                        },
-                        onDragEnd = {
-                            scope.launch {
-                                if (abs(scrollOffset.value) >= thresholdVal) {
-                                    try {
-                                        scrollOffset.animateTo(
-                                            targetValue = -containerHeightDp.value,
-                                            animationSpec = tween(durationMillis = 280, easing = LinearOutSlowInEasing)
-                                        )
-                                        topIsLock = !topIsLock
-                                        scrollOffset.snapTo(0f)
-                                    } catch (e: Exception) {
-                                    }
-                                } else {
+
+                            if (deltaDp != 0f) {
+                                change.consume()
+                                dragConsumed = true
+                            }
+                        }
+
+                        // 松手回弹
+                        scope.launch {
+                            pressScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            )
+                        }
+
+                        if (!dragConsumed) return@awaitEachGesture
+
+                        val velocityDp = velocityTracker.calculateVelocity().y / density.density
+                        scope.launch {
+                            // 「软嫩」缓动复用，与视觉层保持一致
+                            val softFlingEasing = CubicBezierEasing(0.37f, 0f, 0.63f, 1f)
+                            val softReturnEasing = CubicBezierEasing(0.25f, 0f, 0.25f, 1f)
+
+                            if (abs(scrollOffset.value) >= thresholdVal || velocityDp < -300f) {
+                                try {
+                                    // Card A 飞走：spring 曲线，dampingRatio=1 无弹跳干净离场
                                     scrollOffset.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = tween(durationMillis = 200, easing = LinearOutSlowInEasing)
+                                        targetValue = -containerHeightDp.value,
+                                        animationSpec = spring(
+                                            dampingRatio = 1f,
+                                            stiffness = 450f
+                                        ),
+                                        // 速度继承：手势速度直接传入
+                                        initialVelocity = velocityDp
                                     )
-                                }
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch {
+                                    scrollOffset.snapTo(0f)
+                                    currentOnTopIsLockChange(!currentTopIsLock)
+
+                                    // 延迟后启动 Card C 入场动画：淡入 + 从上至下 + 从小至大
+                                    launch {
+                                        // 既然 Card C 在滑动时已经完全出现，这里直接 snap 到最终状态，避免跳闪
+                                        cardCFadeIn.snapTo(1f)
+                                        cardCEnterScale.snapTo(1f)
+                                        cardCEnterOffset.snapTo(0f)
+                                    }
+
+                                    // 触觉反馈：swap 完成时触发 MediumImpact
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                } catch (_: Exception) {}
+                            } else {
+                                val durationMs = (abs(scrollOffset.value) / containerHeightDp.value * 280).toInt().coerceIn(120, 280)
                                 scrollOffset.animateTo(
                                     targetValue = 0f,
-                                    animationSpec = tween(durationMillis = 200, easing = LinearOutSlowInEasing)
+                                    // 回弹用 softReturnEasing：easeOut 风格，卡片轻巧归位不抖动
+                                    animationSpec = tween(durationMillis = durationMs, easing = softReturnEasing),
+                                    initialVelocity = velocityDp * 0.75f
                                 )
                             }
                         }
-                    )
+                    }
                 }
         ) {
             if (bothEmpty) {
@@ -922,6 +1087,7 @@ private fun StackedWallpaperPickerCard(
                             .graphicsLayer {
                                 scaleX = newBotScaleVal
                                 scaleY = newBotScaleVal
+                                alpha = newBotAlphaVal
                                 shadowElevation = with(density) { (4.dp * progress).toPx() }
                                 shape = cardShape
                             }
@@ -937,6 +1103,13 @@ private fun StackedWallpaperPickerCard(
                                 showBackground = true,
                                 useTransform = true,
                                 fillParent = true
+                            )
+                            LivePhotoIndicator(
+                                source = effectiveLock,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp),
+                                tint = lockIconTint
                             )
                             Box(
                                 modifier = Modifier
@@ -983,6 +1156,13 @@ private fun StackedWallpaperPickerCard(
                                 useTransform = true,
                                 fillParent = true
                             )
+                            LivePhotoIndicator(
+                                source = effectiveDesktop,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp),
+                                tint = desktopIconTint
+                            )
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1014,9 +1194,10 @@ private fun StackedWallpaperPickerCard(
                                 .fillMaxSize()
                                 .offset { IntOffset(0, topTransYVal.dp.roundToPx()) }
                                 .graphicsLayer {
-                                    scaleX = topScaleVal
-                                    scaleY = topScaleVal
+                                    scaleX = topScaleVal * pressScale.value
+                                    scaleY = topScaleVal * pressScale.value
                                     alpha = topAlphaVal
+                                    transformOrigin = TransformOrigin(0.5f, 0f)
                                     shadowElevation = with(density) { 8.dp.toPx() }
                                     shape = cardShape
                                 }
@@ -1042,6 +1223,13 @@ private fun StackedWallpaperPickerCard(
                                     .align(Alignment.TopCenter)
                                     .padding(top = 16.dp)
                             )
+                            LivePhotoIndicator(
+                                source = effectiveLock,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp),
+                                tint = lockIconTint
+                            )
                         }
                     }
                 } else {
@@ -1056,6 +1244,7 @@ private fun StackedWallpaperPickerCard(
                             .graphicsLayer {
                                 scaleX = newBotScaleVal
                                 scaleY = newBotScaleVal
+                                alpha = newBotAlphaVal
                                 shadowElevation = with(density) { (4.dp * progress).toPx() }
                                 shape = cardShape
                             }
@@ -1071,6 +1260,13 @@ private fun StackedWallpaperPickerCard(
                                 showBackground = true,
                                 useTransform = true,
                                 fillParent = true
+                            )
+                            LivePhotoIndicator(
+                                source = effectiveDesktop,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp),
+                                tint = desktopIconTint
                             )
                             Box(
                                 modifier = Modifier
@@ -1117,6 +1313,13 @@ private fun StackedWallpaperPickerCard(
                                 useTransform = true,
                                 fillParent = true
                             )
+                            LivePhotoIndicator(
+                                source = effectiveLock,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp),
+                                tint = lockIconTint
+                            )
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1148,9 +1351,10 @@ private fun StackedWallpaperPickerCard(
                                 .fillMaxSize()
                                 .offset { IntOffset(0, topTransYVal.dp.roundToPx()) }
                                 .graphicsLayer {
-                                    scaleX = topScaleVal
-                                    scaleY = topScaleVal
+                                    scaleX = topScaleVal * pressScale.value
+                                    scaleY = topScaleVal * pressScale.value
                                     alpha = topAlphaVal
+                                    transformOrigin = TransformOrigin(0.5f, 0f)
                                     shadowElevation = with(density) { 8.dp.toPx() }
                                     shape = cardShape
                                 }
@@ -1176,6 +1380,13 @@ private fun StackedWallpaperPickerCard(
                                     .align(Alignment.TopCenter)
                                     .padding(top = 16.dp)
                             )
+                            LivePhotoIndicator(
+                                source = effectiveDesktop,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp),
+                                tint = desktopIconTint
+                            )
                         }
                     }
                 }
@@ -1190,6 +1401,26 @@ private fun StackedWallpaperPickerCard(
             text = label,
             style = MiuixTheme.textStyles.body2,
             color = MiuixTheme.colorScheme.onSurfaceVariantActions
+        )
+    }
+}
+
+// ─── 实况图片状态指示器 ───
+@Composable
+private fun LivePhotoIndicator(
+    source: WallpaperSource?,
+    modifier: Modifier = Modifier,
+    tint: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.White
+) {
+    val livePhoto = source as? WallpaperSource.LocalImage
+    if (livePhoto?.livePhotoVideoFileName != null) {
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(
+                id = if (livePhoto.livePhotoEnabled) R.drawable.live_photo else R.drawable.live_photo_off
+            ),
+            contentDescription = if (livePhoto.livePhotoEnabled) "实况图片" else "实况图片已关闭",
+            modifier = modifier.size(24.dp),
+            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint)
         )
     }
 }
@@ -1230,6 +1461,66 @@ private suspend fun computeTopCenterLuminance(
 
                 var r = 0L; var g = 0L; var b = 0L; var count = 0
                 val stepX = maxOf(1, (endX - startX) / 8)
+                val stepY = maxOf(1, (endY - startY) / 4)
+                for (x in startX..endX step stepX) {
+                    for (y in startY..endY step stepY) {
+                        val pixel = bitmap.getPixel(x, y)
+                        r += android.graphics.Color.red(pixel)
+                        g += android.graphics.Color.green(pixel)
+                        b += android.graphics.Color.blue(pixel)
+                        count++
+                    }
+                }
+                val luminance = if (count > 0) {
+                    0.299f * (r / count) + 0.587f * (g / count) + 0.114f * (b / count)
+                } else 100f
+
+                bitmap.recycle()
+                luminance + source.portraitTransform.brightness * 255f
+            } catch (_: Exception) {
+                100f
+            }
+        }
+        is WallpaperSource.NetworkImage -> 100f
+    }
+}
+
+private suspend fun computeBottomEndLuminance(
+    context: android.content.Context,
+    source: WallpaperSource?
+): Float {
+    if (source == null) return 100f
+    return when (source) {
+        is WallpaperSource.SolidColor -> {
+            val c = androidx.compose.ui.graphics.Color(source.color)
+            0.299f * c.red * 255f + 0.587f * c.green * 255f + 0.114f * c.blue * 255f
+        }
+        is WallpaperSource.LocalImage -> {
+            try {
+                val options = BitmapFactory.Options()
+                options.inJustDecodeBounds = true
+                context.contentResolver.openInputStream(source.uri)?.use {
+                    BitmapFactory.decodeStream(it, null, options)
+                }
+                var sampleSize = 1
+                while (options.outWidth / sampleSize > 100 || options.outHeight / sampleSize > 100) {
+                    sampleSize *= 2
+                }
+                options.inJustDecodeBounds = false
+                options.inSampleSize = sampleSize
+                val bitmap = context.contentResolver.openInputStream(source.uri)?.use {
+                    BitmapFactory.decodeStream(it, null, options)
+                } ?: return 100f
+
+                val w = bitmap.width
+                val h = bitmap.height
+                val startX = (w * 0.75f).toInt().coerceIn(0, w - 1)
+                val endX = (w * 1.00f).toInt().coerceIn(0, w - 1)
+                val startY = (h * 0.85f).toInt().coerceIn(0, h - 1)
+                val endY = (h * 0.95f).toInt().coerceIn(0, h - 1)
+
+                var r = 0L; var g = 0L; var b = 0L; var count = 0
+                val stepX = maxOf(1, (endX - startX) / 6)
                 val stepY = maxOf(1, (endY - startY) / 4)
                 for (x in startX..endX step stepX) {
                     for (y in startY..endY step stepY) {

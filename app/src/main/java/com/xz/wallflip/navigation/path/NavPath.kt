@@ -54,11 +54,24 @@ class NavPath<T : Any>(
         }
     }
 
+    fun updateTopSharedKey(newKey: String?) {
+        val top = states.lastOrNull() ?: return
+        val oldKey = top.sharedElementKey
+        if (oldKey != null) sharedTransitionState.hiddenElementKeys.remove(oldKey)
+        top.sharedElementKey = newKey
+        (top.transition as? ZoomNavTransition)?.let { it.sharedElementKey = newKey }
+        // Note: Don't add newKey to hiddenElementKeys here — let exit() handle it
+        // Adding it here causes elements to be hidden prematurely before they compose
+    }
+
     fun pop() {
         if (isNavigating || !canGoBack) return
-        isNavigating = true
-
         val last = states.last()
+        if (last.transition.isExited) {
+            states.remove(last)
+            return
+        }
+        isNavigating = true
         animationScope.launch {
             try {
                 last.transition.exit()
