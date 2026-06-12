@@ -170,6 +170,8 @@ private val BlurLevels = listOf(0f, 6f, 12f, 18f, 24f)
 private val FollowLockButtonSize = 53.dp
 private val SelectedButtonOuterSize = 59.dp
 private val SelectedBorderColor = Color(0xFF3382FF)
+private val PageIndicatorWidth = 6.dp
+private val PageIndicatorHeight = 72.dp
 
 /**
  * 单击预览卡片后请求全屏放大所需的数据。
@@ -457,6 +459,23 @@ fun WallpaperDualCropEditor(
         }
 
         val scope = rememberCoroutineScope()
+
+        // 锁屏/桌面在浅色↔深色间绑定：当前可见 mode 的 pager 停稳后，把页码同步给另一个 mode 的 pager。
+        // 用 verticalPagerState.currentPage 判定"可见 mode"（而非异步更新的 currentMode），避免反向回灌成环。
+        LaunchedEffect(dayPagerState.settledPage) {
+            if (verticalPagerState.currentPage == 0 &&
+                nightPagerState.currentPage != dayPagerState.settledPage
+            ) {
+                nightPagerState.scrollToPage(dayPagerState.settledPage)
+            }
+        }
+        LaunchedEffect(nightPagerState.settledPage) {
+            if (verticalPagerState.currentPage == 1 &&
+                dayPagerState.currentPage != nightPagerState.settledPage
+            ) {
+                dayPagerState.scrollToPage(nightPagerState.settledPage)
+            }
+        }
 
         fun syncVisitedTopIsLock() {
             if (WallpaperMode.DAY in visitedModes) {
@@ -898,6 +917,45 @@ fun WallpaperDualCropEditor(
                 )
             }
 
+            // 竖向翻页指示器：放在 VerticalPager 之外的根层，竖条固定不随壁纸竖向滚动，
+            // 只有内部白色滑块跟随 Day↔Night 移动。锁屏页在左、桌面页在右。
+            run {
+                val indicatorWidthFraction = when {
+                    cropTarget == WallpaperCropTarget.Landscape -> LandscapePreviewWidthFraction
+                    isLargeScreen -> TabletPreviewWidthFraction
+                    else -> null
+                }
+                val indicatorPadding = if (indicatorWidthFraction != null) {
+                    (configuration.screenWidthDp * (1f - indicatorWidthFraction) / 2f).dp
+                } else {
+                    60.dp
+                }
+                val indicatorStep = with(LocalDensity.current) {
+                    screenWidthPx.toFloat() - 2f * indicatorPadding.toPx() + 16.dp.toPx()
+                }
+                val verticalOffset = verticalPagerState.currentPage + verticalPagerState.currentPageOffsetFraction
+                for (page in 0..1) {
+                    val align = if (page == 0) Alignment.CenterStart else Alignment.CenterEnd
+                    val centeredOffset = (indicatorPadding - PageIndicatorWidth) / 2
+                    val horizontalOffset = if (page == 0) centeredOffset else -centeredOffset
+                    VerticalPageIndicator(
+                        verticalPageOffset = verticalOffset,
+                        alpha = elementAlpha * (1f - expandProgress),
+                        modifier = Modifier
+                            .align(align)
+                            .offset(
+                                x = horizontalOffset,
+                                y = previewOffsetY.dp + previewOffsetAdjustment + PreviewRaiseOffset
+                            )
+                            .graphicsLayer {
+                                val offset = (activePager.currentPage - page) + activePager.currentPageOffsetFraction
+                                translationX = -offset * indicatorStep
+                                alpha = (1f - abs(offset) * 2.5f).coerceIn(0f, 1f)
+                            }
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1141,6 +1199,18 @@ private fun ModeEditorBlock(
         videoPlayingFiles[page].value = videoFile
     }
 
+    // 仅响应 ViewModel 的一次性"播放预览"事件（用户上传视频/实况时触发）。
+    // 进入编辑器加载已有壁纸不会播放；只让上传所属页（锁屏/桌面）的容器播放一遍。
+    LaunchedEffect(viewModel) {
+        viewModel.playPreviewRequests.collect { page ->
+            val state = if (page == 0) viewModel.lockEditState.value else viewModel.desktopEditState.value
+            val fileName = state.livePhotoVideoFileName
+            if (state.isVideoWallpaper && fileName != null) {
+                playPreviewVideo(page, File(context.filesDir, "live_photos/$fileName"))
+            }
+        }
+    }
+
     val currentPage = pagerState.currentPage
     val currentState = if (currentPage == 0) lockState else desktopState
 
@@ -1213,16 +1283,6 @@ private fun ModeEditorBlock(
             key = { it }
         ) { page ->
             val pageState = if (page == 0) lockState else desktopState
-
-            // 视频导入后自动播放一次预览
-            LaunchedEffect(pageState.livePhotoVideoFileName, pageState.isVideoWallpaper) {
-                if (pageState.isVideoWallpaper && pageState.livePhotoEnabled && pageState.livePhotoVideoFileName != null) {
-                    val file = File(context.filesDir, "live_photos/${pageState.livePhotoVideoFileName}")
-                    if (file.exists()) {
-                        videoPlayingFiles[page].value = file
-                    }
-                }
-            }
 
             Box(
                 modifier = Modifier.fillMaxWidth(),
@@ -1470,6 +1530,51 @@ private fun ModeEditorBlock(
                 )
             }
         }
+    }
+}
+
+/**
+ * 竖向翻页指示器（Canvas 绘制）。
+ * - 竖条半透底 + 白色圆点，显示 Day/Night 滚动位置。
+ * - [verticalPageOffset] 0=Day(顶), 1=Night(底)。
+ * - 首次进入 600ms 淡入。
+ */
+@Composable
+private fun VerticalPageIndicator(
+    verticalPageOffset: Float,
+    alpha: Float,
+    modifier: Modifier = Modifier
+) {
+    val entranceProgress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        entranceProgress.animateTo(1f, tween(durationMillis = 600, easing = LinearEasing))
+    }
+
+    val barWidth = PageIndicatorWidth
+    val barHeight = PageIndicatorHeight
+
+    Canvas(
+        modifier = modifier
+            .alpha(alpha * entranceProgress.value)
+            .width(barWidth)
+            .height(barHeight)
+    ) {
+        val cornerPx = (barWidth / 2).toPx()
+        // 半透竖条背景
+        drawRoundRect(
+            color = Color(0x40FFFFFF),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx)
+        )
+        // 白色滑动指示器（高度为整体一半，与竖条同宽）
+        val fraction = verticalPageOffset.coerceIn(0f, 1f)
+        val thumbHeight = size.height / 2f
+        val thumbTop = fraction * (size.height - thumbHeight)
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(0f, thumbTop),
+            size = androidx.compose.ui.geometry.Size(size.width, thumbHeight),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx)
+        )
     }
 }
 

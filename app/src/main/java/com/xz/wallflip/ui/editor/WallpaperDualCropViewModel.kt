@@ -10,7 +10,10 @@ import com.xz.wallflip.data.model.WallpaperTransform
 import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.scheduler.WallpaperScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -101,6 +104,12 @@ class WallpaperDualCropViewModel(
 
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
+
+    // 一次性"播放预览"事件：仅当用户上传视频/实况壁纸时 emit，UI 收到后播放一遍。
+    // 进入编辑器加载已有壁纸不会触发，从根本上区分"加载"和"用户上传"。
+    // page: 0=锁屏, 1=桌面，UI 只让对应页容器播放。
+    private val _playPreviewRequests = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val playPreviewRequests: SharedFlow<Int> = _playPreviewRequests.asSharedFlow()
 
     private var initialLockEditState: PageEditState? = null
     private var initialDesktopEditState: PageEditState? = null
@@ -280,6 +289,10 @@ class WallpaperDualCropViewModel(
                 slowMotionMode = slowMotionMode,
             )
         }
+        // 用户上传视频/实况：请求锁屏页播放一遍
+        if (isVideoWallpaper && livePhotoVideoFileName != null) {
+            _playPreviewRequests.tryEmit(0)
+        }
     }
 
     fun toggleLockLivePhoto() {
@@ -351,6 +364,10 @@ class WallpaperDualCropViewModel(
         stashedIndependentState = newState
         _desktopSourceMode.value = DesktopSourceMode.Independent
         _followLockDirty.value = false
+        // 用户上传视频/实况：请求桌面页播放一遍
+        if (isVideoWallpaper && livePhotoVideoFileName != null) {
+            _playPreviewRequests.tryEmit(1)
+        }
     }
 
     fun resetDesktopToLock() {
