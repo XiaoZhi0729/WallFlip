@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xz.wallflip.data.model.WallpaperMode
 import com.xz.wallflip.data.model.WallpaperSource
+import com.xz.wallflip.data.preferences.LuminanceStore
 import com.xz.wallflip.R
 import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.navigation.transition.NavTransitionType
@@ -106,6 +107,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -315,7 +317,9 @@ fun RuleEditorScreen(
                         value = name,
                         onValueChange = { viewModel.updateName(it) },
                         label = "给规则起个名字",
-                        labelColor = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                        colors = TextFieldDefaults.textFieldColors(
+                            labelColor = MiuixTheme.colorScheme.onSurfaceVariantActions
+                        ),
                         useLabelAsPlaceholder = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -769,7 +773,9 @@ private fun StackedWallpaperPickerCard(
     val bottomRestScale = 0.9f
     val cardShape = miuixShape(12.dp)
 
-    val peekHeightDp = 30.dp
+    // 露出量按容器高度等比（8%），避免中心缩放的上缩补偿（0.05·H）在大屏吃掉固定值。
+    // 实际可见露出 = peekHeightDp − 0.05·H = 0.03·H，恒为正且随尺寸缩放。
+    val peekHeightDp = containerHeightDp * 0.08f
 
     val scrollOffset = remember { Animatable(0f) }
     val pressScale = remember { Animatable(1f) }
@@ -863,21 +869,15 @@ private fun StackedWallpaperPickerCard(
     } else 0f
 
     // ─── 明暗自适应文字颜色 ───
-    val lockLuminance by produceState(-1f, effectiveLock) {
-        value = withContext(Dispatchers.IO) { computeTopCenterLuminance(context, effectiveLock) }
-    }
-    val desktopLuminance by produceState(-1f, effectiveDesktop) {
-        value = withContext(Dispatchers.IO) { computeTopCenterLuminance(context, effectiveDesktop) }
-    }
+    // 亮度异步计算，但用进程级缓存作 produceState 初值：再入页第一帧即正确，
+    // 避免初值 -1f 命中"暗图→白色"分支造成的"先白后黑"闪烁，也避免重复解码 bitmap。
+    val lockLuminance = rememberCardLuminance(effectiveLock, top = true)
+    val desktopLuminance = rememberCardLuminance(effectiveDesktop, top = true)
     val lockIsLight = lockLuminance > 140f
     val desktopIsLight = desktopLuminance > 140f
 
-    val lockIconLuminance by produceState(-1f, effectiveLock) {
-        value = withContext(Dispatchers.IO) { computeBottomEndLuminance(context, effectiveLock) }
-    }
-    val desktopIconLuminance by produceState(-1f, effectiveDesktop) {
-        value = withContext(Dispatchers.IO) { computeBottomEndLuminance(context, effectiveDesktop) }
-    }
+    val lockIconLuminance = rememberCardLuminance(effectiveLock, top = false)
+    val desktopIconLuminance = rememberCardLuminance(effectiveDesktop, top = false)
     val lockIconIsLight = lockIconLuminance > 140f
     val desktopIconIsLight = desktopIconLuminance > 140f
 
@@ -1423,6 +1423,50 @@ private fun LivePhotoIndicator(
             colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint)
         )
     }
+}
+
+// 进程级亮度缓存：key = source 身份 + 亮度调整 + 采样区域(top/bottom)。
+// 卡片自适应亮度 key：source 身份 + 亮度调整 + 采样区域(top/bottom)。
+// 亮度值持久化在 LuminanceStore（磁盘 + 内存镜像），启动时载入，cold-start 也能首帧命中。
+private fun cardLuminanceKey(source: WallpaperSource?, top: Boolean): String? {
+    return when (source) {
+        null -> null
+        is WallpaperSource.LocalImage ->
+            "card:local:${source.uri}:${source.portraitTransform.brightness}:${if (top) "T" else "B"}"
+        is WallpaperSource.SolidColor -> "card:color:${source.color}"
+        is WallpaperSource.NetworkImage -> "card:net"
+    }
+}
+
+/**
+ * 卡片自适应亮度：优先返回缓存值（无闪烁），未命中时异步计算并回填。
+ *
+ * 关键：用 remember(key) 而非 produceState。source 异步加载，进页第一帧为 null（key 也为 null），
+ * produceState 初值 sticky 只取一次，会被锁死在 -1f；source 到位后只重启协程不重读初值，
+ * 那一帧仍是 -1f(白) → animateColorAsState 从白补间到黑 → 闪烁。
+ * remember(key) 在 key 变化时同步重算初值，source 到位即从 LuminanceStore 取正确值，首帧即正确，无补间。
+ * LuminanceStore 持久化磁盘 → 杀后台 cold-start 也直接正确。
+ *
+ * @param top true=顶部中心区域（文字），false=右下角区域（图标）
+ */
+@Composable
+private fun rememberCardLuminance(source: WallpaperSource?, top: Boolean): Float {
+    val context = LocalContext.current
+    val key = cardLuminanceKey(source, top)
+    // key 变化时同步重算初值：缓存命中直接落正确值（无闪），未命中用 -1f 触发异步计算
+    var luminance by remember(key) {
+        mutableFloatStateOf(LuminanceStore.get(key) ?: -1f)
+    }
+    LaunchedEffect(key) {
+        if (key == null || LuminanceStore.get(key) != null) return@LaunchedEffect
+        val result = withContext(Dispatchers.IO) {
+            if (top) computeTopCenterLuminance(context, source)
+            else computeBottomEndLuminance(context, source)
+        }
+        LuminanceStore.put(key, result)
+        luminance = result
+    }
+    return luminance
 }
 
 private suspend fun computeTopCenterLuminance(

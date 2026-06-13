@@ -9,6 +9,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -99,6 +100,7 @@ import com.xz.wallflip.R
 import com.xz.wallflip.data.model.WallpaperMode
 import com.xz.wallflip.data.model.WallpaperSource
 import com.xz.wallflip.data.model.WallpaperTransform
+import com.xz.wallflip.data.preferences.LuminanceStore
 import com.xz.wallflip.domain.livewallpaper.LivePhotoDecoder
 import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.util.ImageHelper
@@ -130,6 +132,7 @@ import top.yukonga.miuix.kmp.icon.extended.Album
 import top.yukonga.miuix.kmp.icon.extended.Photos
 import top.yukonga.miuix.kmp.icon.extended.Reset
 import top.yukonga.miuix.kmp.shapes.AbsoluteSmoothUnevenRoundedCornerShape
+import top.yukonga.miuix.kmp.shapes.LocalSmoothRounding
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixCapsuleShape
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -142,7 +145,7 @@ import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurColors
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.isRenderEffectSupported
+import top.yukonga.miuix.kmp.shader.isRenderEffectSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
@@ -191,6 +194,9 @@ private data class FullscreenPreviewRequest(
     val livePhotoEnabled: Boolean,
     val isVideoWallpaper: Boolean,
     val iconTint: Color,
+    // 顶部「双指滑动」提示文字颜色快照（顶部中心区域亮度决定，与右下角 iconTint 独立）。
+    // 覆盖层顶部文字必须用本字段而非 iconTint，否则顶部亮/底部暗的图退场时会闪白。
+    val textTint: Color,
     val wasPlaying: Boolean,
     // 卡片点击瞬间的播放进度（微秒）；全屏 player seek 到此位置起播，实现帧级连续
     val startPositionUs: Long = 0L,
@@ -219,7 +225,7 @@ private fun FullscreenPreviewOverlay(
     val density = LocalDensity.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val smoothRounding = MiuixTheme.smoothRounding
+    val smoothRounding = LocalSmoothRounding.current
     val deviceCornerPx = rememberDeviceCornerRadiusPx()
 
     // 0 = 卡片原始矩形，1 = 全屏
@@ -369,7 +375,7 @@ private fun FullscreenPreviewOverlay(
                 text = "双指滑动以缩放平移",
                 style = MiuixTheme.textStyles.body2.copy(
                     fontSize = 13.sp,
-                    color = request.iconTint
+                    color = request.textTint
                 ),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -910,9 +916,9 @@ fun WallpaperDualCropEditor(
                     previewOffsetY = previewOffsetY,
                     imagePickerLauncher = if (pageIndex == 0) dayLockPicker else nightLockPicker,
                     independentDesktopLauncher = if (pageIndex == 0) dayDesktopPicker else nightDesktopPicker,
-                    onShowEffectSheet = { showEffectSheet = true },
+                    onShowEffectSheet = { if (expandRequest == null) showEffectSheet = true },
                     expandProgress = if (expandRequest != null && mode == currentMode) expandProgress else 0f,
-                    onExpand = { expandRequest = it },
+                    onExpand = { if (!showEffectSheet) expandRequest = it },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -940,7 +946,7 @@ fun WallpaperDualCropEditor(
                     val horizontalOffset = if (page == 0) centeredOffset else -centeredOffset
                     VerticalPageIndicator(
                         verticalPageOffset = verticalOffset,
-                        alpha = elementAlpha * (1f - expandProgress),
+                        alpha = elementAlpha,
                         modifier = Modifier
                             .align(align)
                             .offset(
@@ -949,12 +955,27 @@ fun WallpaperDualCropEditor(
                             )
                             .graphicsLayer {
                                 val offset = (activePager.currentPage - page) + activePager.currentPageOffsetFraction
-                                translationX = -offset * indicatorStep
-                                alpha = (1f - abs(offset) * 2.5f).coerceIn(0f, 1f)
+                                // 壁纸放大时指示器向各自外侧（左条向左/右条向右）滑出 + 渐隐
+                                val p = expandProgress.coerceIn(0f, 1f)
+                                val eased = FastOutSlowInEasing.transform(p)
+                                val exitDir = if (page == 0) -1f else 1f
+                                translationX = -offset * indicatorStep + exitDir * eased * 40.dp.toPx()
+                                val pagerAlpha = (1f - abs(offset) * 2.5f).coerceIn(0f, 1f)
+                                alpha = pagerAlpha * (1f - eased)
                             }
                     )
                 }
             }
+
+            // 顶部栏退场用 spring 跟随放大进度，settle 时轻微过冲产生回弹手感
+            val topBarSpring by animateFloatAsState(
+                targetValue = expandProgress,
+                animationSpec = spring(
+                    dampingRatio = 0.6f,
+                    stiffness = Spring.StiffnessLow
+                ),
+                label = "topBarSpring"
+            )
 
             Row(
                 modifier = Modifier
@@ -962,7 +983,11 @@ fun WallpaperDualCropEditor(
                     .statusBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 0.dp)
                     .align(Alignment.TopCenter)
-                    .alpha(panelAlpha * (1f - expandProgress)),
+                    .graphicsLayer {
+                        // 轻微上移 + 回弹（spring 过冲），渐隐用原始进度避免内容残留
+                        alpha = panelAlpha * (1f - expandProgress.coerceIn(0f, 1f))
+                        translationY = -topBarSpring * 14.dp.toPx()
+                    },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1222,9 +1247,12 @@ private fun ModeEditorBlock(
     val livePhotoIconTints = remember {
         Array(2) { mutableStateOf(androidx.compose.ui.graphics.Color.White) }
     }
+    val livePhotoTextTints = remember {
+        Array(2) { mutableStateOf(androidx.compose.ui.graphics.Color.White) }
+    }
 
     val cornerRadiusDp = 28.dp
-    val smoothRounding = MiuixTheme.smoothRounding
+    val smoothRounding = LocalSmoothRounding.current
     val screenShape = remember(cornerRadiusDp, smoothRounding) {
         if (smoothRounding) {
             AbsoluteSmoothUnevenRoundedCornerShape(
@@ -1349,6 +1377,7 @@ private fun ModeEditorBlock(
                                             livePhotoEnabled = ps.livePhotoEnabled,
                                             isVideoWallpaper = ps.isVideoWallpaper,
                                             iconTint = livePhotoIconTints[currentPage].value,
+                                            textTint = livePhotoTextTints[currentPage].value,
                                             wasPlaying = isPlaying,
                                             startPositionUs = startUs,
                                             coverBitmap = cover
@@ -1360,6 +1389,7 @@ private fun ModeEditorBlock(
                         modifier = Modifier.fillMaxSize(),
                         hintAlpha = if (page == currentPage) elementAlpha else 1f,
                         onIconTintChange = { livePhotoIconTints[page].value = it },
+                        onTextTintChange = { livePhotoTextTints[page].value = it },
                         overlayContent = {
                             // 卡片自渲染视频（每页独立 player，锁屏/桌面互不串台）。
                             // 全屏放大时，覆盖层有自己独立的 player（seek 同步进度），两者互不耦合。
@@ -1431,9 +1461,13 @@ private fun ModeEditorBlock(
                         val currentOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
                         val distancePx = pageStepPx
                         val absOffset = kotlin.math.abs(currentOffset)
-                        val expandFade = if (page == currentPage) (1f - expandProgress) else 1f
+                        // 壁纸放大时标题加速淡出（前40%即消失）并轻微上移，避免飘在放大壁纸上
+                        val p = if (page == currentPage) expandProgress.coerceIn(0f, 1f) else 0f
+                        val fast = (p / 0.4f).coerceIn(0f, 1f)
+                        val expandFade = 1f - fast
 
                         translationX = -currentOffset * distancePx
+                        translationY = -fast * 20.dp.toPx()
                         alpha = (1f - absOffset * 2.5f).coerceIn(0f, 1f) * elementAlpha * expandFade
 
                         val dynamicScale = (1f - absOffset * 0.3f).coerceIn(0.85f, 1f)
@@ -1452,9 +1486,13 @@ private fun ModeEditorBlock(
                         val currentOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
                         val distancePx = pageStepPx
                         val absOffset = kotlin.math.abs(currentOffset)
-                        val expandFade = if (page == currentPage) (1f - expandProgress) else 1f
+                        // 壁纸放大时下方操作按钮加速淡出（前40%即消失）并向下退场
+                        val p = if (page == currentPage) expandProgress.coerceIn(0f, 1f) else 0f
+                        val fast = (p / 0.4f).coerceIn(0f, 1f)
+                        val expandFade = 1f - fast
 
                         translationX = -currentOffset * distancePx
+                        translationY = fast * 24.dp.toPx()
                         alpha = (1f - absOffset * 2.5f).coerceIn(0f, 1f) * elementAlpha * expandFade
 
                         val dynamicScale = (1f - absOffset * 0.3f).coerceIn(0.85f, 1f)
@@ -2015,6 +2053,7 @@ private fun TransformableWallpaperPreview(
     modifier: Modifier = Modifier,
     hintAlpha: Float = 1f,
     onIconTintChange: (androidx.compose.ui.graphics.Color) -> Unit = {},
+    onTextTintChange: (androidx.compose.ui.graphics.Color) -> Unit = {},
     onTap: (() -> Unit)? = null,
     overlayContent: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {}
 ) {
@@ -2029,9 +2068,21 @@ private fun TransformableWallpaperPreview(
         value = withContext(Dispatchers.IO) { loadImageSize(context, uri) }
     }
 
-    var isBackgroundLight by remember { mutableStateOf(false) }
-    var isIconBackgroundLight by remember { mutableStateOf(false) }
+    // 自适应明暗状态：un-keyed，绝不因重组/容器尺寸/transform 抖动回退白色，
+    // 只被「算出的有效值」替换 → 全屏放大/收回（transform 未变）期间颜色锁定不闪白。
+    // null = 尚未算出；非 null = 已知明暗。
+    var bgLight by remember { mutableStateOf<Boolean?>(null) }
+    var iconLight by remember { mutableStateOf<Boolean?>(null) }
+    // 首次落色用 snap（不补间）避免 cold-start 白→黑闪；之后真实明暗变化才用 tween 平滑过渡。
+    var animateColorTransitions by remember { mutableStateOf(false) }
     var sampledBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+
+    // 切换图片：清空已知态并恢复 snap，避免沿用上一张的颜色 / 跨图补间
+    LaunchedEffect(uri) {
+        bgLight = null
+        iconLight = null
+        animateColorTransitions = false
+    }
 
     LaunchedEffect(uri) {
         if (uri != null) {
@@ -2060,31 +2111,66 @@ private fun TransformableWallpaperPreview(
 
     LaunchedEffect(sampledBitmap, transform, containerSize, imageSize, isGestureActive) {
         val bitmap = sampledBitmap ?: return@LaunchedEffect
-        if (isGestureActive) return@LaunchedEffect
+        if (isGestureActive) return@LaunchedEffect  // 手势进行中锁色，不重算
+        val b = transform.brightness * 255f
+        val kBg = cropLuminanceKey(uri, transform, containerSize, imageSize, icon = false)
+        val kIc = cropLuminanceKey(uri, transform, containerSize, imageSize, icon = true)
+        // 先试同步缓存命中（再入页 / cold-start 持久化命中）→ 零延迟落色，无闪
+        val cachedBg = LuminanceStore.get(kBg)
+        val cachedIc = LuminanceStore.get(kIc)
+        if (cachedBg != null) bgLight = cachedBg + b > 140f
+        if (cachedIc != null) iconLight = cachedIc + b > 140f
+        if (cachedBg != null && cachedIc != null) return@LaunchedEffect
+        // 未命中：去抖后异步计算（settle 动画中间帧会被后续帧取消，故不会写入瞬时值）
         kotlinx.coroutines.delay(32)
         val density = context.resources.displayMetrics.density
-        val luminance = withContext(Dispatchers.Default) {
-            computeRegionLuminance(bitmap, containerSize, imageSize, transform, density)
+        if (cachedBg == null) {
+            val luminance = withContext(Dispatchers.Default) {
+                computeRegionLuminance(bitmap, containerSize, imageSize, transform, density)
+            }
+            if (luminance != null) {
+                LuminanceStore.put(kBg, luminance)
+                bgLight = luminance + b > 140f
+            }
         }
-        if (luminance != null) {
-            isBackgroundLight = luminance + (transform.brightness * 255f) > 140f
-        }
-        val iconLuminance = withContext(Dispatchers.Default) {
-            computeIconRegionLuminance(bitmap, containerSize, imageSize, transform, density)
-        }
-        if (iconLuminance != null) {
-            isIconBackgroundLight = iconLuminance + (transform.brightness * 255f) > 140f
+        if (cachedIc == null) {
+            val iconLuminance = withContext(Dispatchers.Default) {
+                computeIconRegionLuminance(bitmap, containerSize, imageSize, transform, density)
+            }
+            if (iconLuminance != null) {
+                LuminanceStore.put(kIc, iconLuminance)
+                iconLight = iconLuminance + b > 140f
+            }
         }
     }
+
+    // 首次落色后下一帧再启用补间：保证第一帧 snap 不闪，之后明暗变化平滑
+    LaunchedEffect(bgLight != null || iconLight != null) {
+        if (bgLight != null || iconLight != null) animateColorTransitions = true
+    }
+
+    val isBackgroundLight = bgLight == true
+    val isIconBackgroundLight = iconLight == true
 
     val iconTint by androidx.compose.animation.animateColorAsState(
         targetValue = if (isIconBackgroundLight) androidx.compose.ui.graphics.Color(0xFF222222).copy(alpha = 0.8f)
         else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f),
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 300),
+        animationSpec = if (animateColorTransitions) androidx.compose.animation.core.tween(durationMillis = 300)
+        else androidx.compose.animation.core.snap(),
         label = "livePhotoIconTint"
     )
 
+    // 顶部提示文字颜色（顶部中心区域亮度）。hoist 到此处以便经 SideEffect 派发给全屏覆盖层，
+    // 使覆盖层顶部文字与卡片同源同色，消除退场闪白。
+    val textColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isBackgroundLight) Color(0xFF222222).copy(alpha = 0.8f) else Color.White.copy(alpha = 0.85f),
+        animationSpec = if (animateColorTransitions) androidx.compose.animation.core.tween(durationMillis = 300)
+        else androidx.compose.animation.core.snap(),
+        label = "textColor"
+    )
+
     SideEffect { onIconTintChange(iconTint) }
+    SideEffect { onTextTintChange(textColor) }
 
     fun settleTransform(start: WallpaperTransform) {
         settleJob?.cancel()
@@ -2189,12 +2275,6 @@ private fun TransformableWallpaperPreview(
         }
 
         if (uri != null) {
-            val textColor by androidx.compose.animation.animateColorAsState(
-                targetValue = if (isBackgroundLight) Color(0xFF222222).copy(alpha = 0.8f) else Color.White.copy(alpha = 0.85f),
-                animationSpec = androidx.compose.animation.core.tween(durationMillis = 300),
-                label = "textColor"
-            )
-
             Text(
                 text = "双指滑动以缩放平移",
                 style = MiuixTheme.textStyles.body2.copy(
@@ -2530,6 +2610,21 @@ private fun List<PointerInputChange>.averageDistanceTo(centroid: Offset): Float 
         totalDistance += sqrt(dx * dx + dy * dy)
     }
     return totalDistance / size
+}
+
+// 裁切区域亮度 key：uri + crop 参数(scale/offset/rotation) + 容器/图片尺寸 + 区域(text/icon)。
+// 亮度值存「原始区域亮度」（不含 brightness 后置叠加）于 LuminanceStore（磁盘+内存镜像），
+// cold-start 同步命中 → 首帧色彩正确无闪。
+private fun cropLuminanceKey(
+    uri: Uri?,
+    transform: WallpaperTransform,
+    containerSize: IntSize,
+    imageSize: IntSize,
+    icon: Boolean
+): String? {
+    if (uri == null || containerSize.width <= 0 || imageSize.width <= 0) return null
+    return "$uri:${transform.scale}:${transform.offsetX}:${transform.offsetY}:${transform.rotationDegrees}:" +
+        "${containerSize.width}x${containerSize.height}:${imageSize.width}x${imageSize.height}:${if (icon) "I" else "T"}"
 }
 
 private fun computeRegionLuminance(

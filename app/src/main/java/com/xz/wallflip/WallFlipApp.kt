@@ -5,6 +5,12 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import androidx.work.WorkManager
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
+import coil3.request.crossfade
 import com.xz.wallflip.data.local.AppDatabase
 import com.xz.wallflip.data.repository.RuleRepository
 import com.xz.wallflip.domain.scheduler.ConfigurationChangeReceiver
@@ -13,8 +19,9 @@ import com.xz.wallflip.domain.scheduler.WallpaperScheduler
 import com.xz.wallflip.util.LivePhotoCleanup
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
+import okio.Path.Companion.toOkioPath
 
-class WallFlipApp : Application() {
+class WallFlipApp : Application(), SingletonImageLoader.Factory {
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val repository: RuleRepository by lazy { RuleRepository(database.ruleDao()) }
     val scheduler: WallpaperScheduler by lazy { WallpaperScheduler(this, repository) }
@@ -24,6 +31,9 @@ class WallFlipApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+
+        // 同步载入亮度缓存到内存镜像，使编辑页首帧即可命中、避免「先白后黑」闪烁
+        com.xz.wallflip.data.preferences.LuminanceStore.init(this)
 
         if (isMainProcess()) {
             WorkManager.getInstance(this).cancelUniqueWork("daily_schedule_update")
@@ -40,6 +50,24 @@ class WallFlipApp : Application() {
                 LivePhotoCleanup.gc(this@WallFlipApp, repository)
             }
         }
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        return ImageLoader.Builder(context)
+            .crossfade(220)
+            .memoryCache {
+                MemoryCache.Builder()
+                    // 缩略图/大卡复用同一份 bitmap，内存缓存提到 35%，减少冷热缓存抖动
+                    .maxSizePercent(context, 0.35)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache").toOkioPath())
+                    .maxSizeBytes(256L * 1024 * 1024)
+                    .build()
+            }
+            .build()
     }
 
     private fun isMainProcess(): Boolean {
