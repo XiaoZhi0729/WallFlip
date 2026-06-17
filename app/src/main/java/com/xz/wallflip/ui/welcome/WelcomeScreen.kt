@@ -64,8 +64,11 @@ import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.navigation.ui.NavSharedElement
 import com.xz.wallflip.ui.about.effect.BgEffectBackground
-import com.xz.wallflip.ui.components.BlurredTopBar
-import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
+import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
+import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
+
 import com.xz.wallflip.util.BatteryOptimizationHelper
 import com.xz.wallflip.util.PermissionHelper
 import kotlinx.coroutines.delay
@@ -82,7 +85,7 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurColors
-import top.yukonga.miuix.kmp.blur.isRenderEffectSupported
+import top.yukonga.miuix.kmp.shader.isRenderEffectSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
@@ -150,7 +153,6 @@ private fun WelcomeIntro(
                             blurRadius = 150f,
                             colors = titleColors,
                             contentBlendMode = ComposeBlendMode.DstIn,
-                            downscaleFactor = 16,
                             enabled = blurEnabled,
                         )
                         .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -182,7 +184,6 @@ private fun WelcomeIntro(
                             shape = SmoothRoundedCornerShape(36.dp),
                             blurRadius = 24f,
                             colors = buttonColors,
-                            downscaleFactor = 8,
                             enabled = blurEnabled,
                         )
                         .clip(SmoothRoundedCornerShape(36.dp))
@@ -214,7 +215,7 @@ private fun WelcomeSetup(
     nav: NavPath<Screen>,
 ) {
     val context = LocalContext.current
-    val backdrop = rememberTopBarBlurBackdrop()
+    val backdrop = rememberKyantTopBarBackdrop()
     val lifecycleOwner = LocalLifecycleOwner.current
     val isDark = isSystemInDarkTheme()
     val prefs = remember { AppPreferences(context) }
@@ -300,7 +301,7 @@ private fun WelcomeSetup(
 
     Scaffold(
         topBar = {
-            BlurredTopBar(backdrop = backdrop) {
+            KyantProgressiveBlurTopBar(backdrop = backdrop) {
                 TopAppBar(
                     title = "",
                     largeTitle = "",
@@ -341,7 +342,7 @@ private fun WelcomeSetup(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MiuixTheme.colorScheme.background)
-                .layerBackdrop(backdrop),
+                .kyantLayerBackdrop(backdrop),
         ) {
             LazyColumn(
                 modifier = Modifier
@@ -537,7 +538,6 @@ fun WelcomeDoneScreen(
                             blurRadius = 150f,
                             colors = titleColors,
                             contentBlendMode = ComposeBlendMode.DstIn,
-                            downscaleFactor = 16,
                             enabled = blurEnabled,
                         )
                         .padding(horizontal = 16.dp, vertical = 8.dp),

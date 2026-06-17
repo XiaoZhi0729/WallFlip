@@ -19,8 +19,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import com.xz.wallflip.navigation.path.NavPath
-import com.xz.wallflip.ui.components.BlurredTopBar
-import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
+import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
+import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -28,7 +29,7 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.blur.layerBackdrop
+
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -119,12 +120,12 @@ fun LicenseDetailPage(
 ) {
     val uriHandler = LocalUriHandler.current
     val scrollBehavior = MiuixScrollBehavior()
-    val backdrop = rememberTopBarBlurBackdrop()
+    val hazeState = rememberKyantTopBarBackdrop()
     val layoutDirection = LocalLayoutDirection.current
 
     Scaffold(
         topBar = {
-            BlurredTopBar(backdrop = backdrop) {
+            KyantProgressiveBlurTopBar(backdrop = hazeState) {
                 TopAppBar(
                     title = "开源项目使用",
                     largeTitle = "开源项目使用",
@@ -150,7 +151,7 @@ fun LicenseDetailPage(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MiuixTheme.colorScheme.background)
-                .layerBackdrop(backdrop)
+                .layerBackdrop(hazeState)
         ) {
             // 中层 Box：padding 层
             Box(

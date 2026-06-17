@@ -91,9 +91,7 @@ import com.xz.wallflip.R
 import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.navigation.ui.NavSharedElement
-import com.xz.wallflip.ui.components.BlurredTopBar
 import com.xz.wallflip.ui.components.WallpaperThumbnail
-import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -109,7 +107,9 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.blur.layerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
+import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixShape
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -179,7 +179,7 @@ fun RuleEditorScreen(
     )
 
     val scrollBehavior = MiuixScrollBehavior()
-    val backdrop = rememberTopBarBlurBackdrop()
+    val backdrop = rememberKyantTopBarBackdrop()
 
     LaunchedEffect(saveError) {
         saveError?.let { msg ->
@@ -195,7 +195,7 @@ fun RuleEditorScreen(
 
     Scaffold(
         topBar = {
-            BlurredTopBar(backdrop = backdrop) {
+            KyantProgressiveBlurTopBar(backdrop = backdrop) {
                 TopAppBar(
                     title = "编辑规则",
                     color = androidx.compose.ui.graphics.Color.Transparent,
@@ -590,19 +590,6 @@ fun RuleEditorScreen(
                             }
                         }
                     }
-                }
-
-                item {
-                    Text(
-                        text = "日出日落数据由 Sunrise-sunset.org 提供",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            .padding(top = 12.dp, bottom = 24.dp),
-                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                        fontSize = 12.sp,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
                 }
 
                 item { Spacer(Modifier.height(72.dp)) }
@@ -1036,15 +1023,23 @@ private fun StackedWallpaperPickerCard(
                 }
         ) {
             if (bothEmpty) {
-                WallpaperThumbnail(
-                    source = null,
-                    modifier = Modifier.fillMaxSize(),
-                    size = null,
-                    onClick = { onClick(true) },
-                    useTransform = false,
-                    placeholderIcon = MiuixIcons.Photos,
-                    fillParent = true
-                )
+                NavSharedElement(
+                    key = lockSharedKey,
+                    cornerRadius = sharedCornerRadius,
+                    clipContent = false
+                ) {
+                    WallpaperThumbnail(
+                        source = null,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(cardShape),
+                        size = null,
+                        onClick = { onClick(true) },
+                        useTransform = false,
+                        placeholderIcon = MiuixIcons.Photos,
+                        fillParent = true
+                    )
+                }
             } else if (!showStack) {
                 // 单卡片状态
                 Box(

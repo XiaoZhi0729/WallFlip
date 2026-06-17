@@ -37,8 +37,8 @@ import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.service.KeepAliveService
 import com.xz.wallflip.util.PermissionHelper
-import com.xz.wallflip.ui.components.BlurredTopBar
-import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
+import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
+import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -46,16 +46,19 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.blur.layerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
+
+import com.xz.wallflip.ui.components.liquid.LiquidSwitchPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun SettingsScreen(
-    nav: NavPath<com.xz.wallflip.navigation.Screen>
+    nav: NavPath<com.xz.wallflip.navigation.Screen>,
+    onDeveloperModeChanged: () -> Unit = {}
 ) {
 
     val context = LocalContext.current
@@ -74,13 +77,13 @@ fun SettingsScreen(
         }
     }
 
-    val backdrop = rememberTopBarBlurBackdrop()
+    val topBarHazeState = rememberKyantTopBarBackdrop()
     val scrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
 
 
     Scaffold(
         topBar = {
-            BlurredTopBar(backdrop = backdrop) {
+            KyantProgressiveBlurTopBar(backdrop = topBarHazeState) {
                 TopAppBar(
                 title = "设置",
                 largeTitle = "设置",
@@ -102,13 +105,22 @@ fun SettingsScreen(
             end = paddingValues.calculateEndPadding(layoutDirection),
             bottom = paddingValues.calculateBottomPadding(),
         )
+        val kyantBackdrop = rememberKyantLayerBackdrop()
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MiuixTheme.colorScheme.background)
-                .layerBackdrop(backdrop)
-        ) {
+        Box(Modifier.fillMaxSize()) {
+            // Kyant backdrop source: sibling of content, required by LiquidToggle glass effect
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MiuixTheme.colorScheme.background)
+                    .kyantLayerBackdrop(kyantBackdrop)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MiuixTheme.colorScheme.background)
+                    .kyantLayerBackdrop(topBarHazeState)
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -177,29 +189,30 @@ fun SettingsScreen(
                 ) {
                     var backgroundServiceEnabled by remember { mutableStateOf(prefs.backgroundServiceEnabled) }
 
-                    SwitchPreference(
+                    LiquidSwitchPreference(
                         title = "后台驻留服务",
                         summary = "使用常驻通知提高自动切换稳定性",
                         checked = backgroundServiceEnabled,
+                        backdrop = kyantBackdrop,
                         onCheckedChange = { enabled ->
                             if (enabled && !PermissionHelper.hasNotificationPermission(context)) {
                                 Toast.makeText(context, "请先授予通知权限", Toast.LENGTH_SHORT).show()
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
-                                return@SwitchPreference
-                            }
-                            backgroundServiceEnabled = enabled
-                            prefs.backgroundServiceEnabled = enabled
-                            if (enabled) {
-                                val started = KeepAliveService.start(context)
-                                if (!started) {
-                                    backgroundServiceEnabled = false
-                                    prefs.backgroundServiceEnabled = false
-                                    Toast.makeText(context, "当前系统限制启动后台驻留服务", Toast.LENGTH_SHORT).show()
-                                }
                             } else {
-                                KeepAliveService.stop(context)
+                                backgroundServiceEnabled = enabled
+                                prefs.backgroundServiceEnabled = enabled
+                                if (enabled) {
+                                    val started = KeepAliveService.start(context)
+                                    if (!started) {
+                                        backgroundServiceEnabled = false
+                                        prefs.backgroundServiceEnabled = false
+                                        Toast.makeText(context, "当前系统限制启动后台驻留服务", Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    KeepAliveService.stop(context)
+                                }
                             }
                         }
                     )
@@ -286,6 +299,32 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "developer_header") {
+                SmallTitle(text = "开发者")
+            }
+
+            item(key = "developer_card") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp)
+                ) {
+                    var developerModeEnabled by remember { mutableStateOf(prefs.developerModeEnabled) }
+
+                    LiquidSwitchPreference(
+                        title = "开发者模式",
+                        summary = "显示首页调试按钮（添加/清除测试规则）",
+                        checked = developerModeEnabled,
+                        backdrop = kyantBackdrop,
+                        onCheckedChange = { enabled ->
+                            developerModeEnabled = enabled
+                            prefs.developerModeEnabled = enabled
+                            onDeveloperModeChanged()
+                        }
+                    )
+                }
+            }
+
             item(key = "about_header") {
                 SmallTitle(text = "关于")
             }
@@ -306,6 +345,7 @@ fun SettingsScreen(
 
             item { Spacer(modifier = Modifier.height(12.dp)) }
                 }
+            }
             }
         }
     }

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -16,6 +17,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +66,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -86,9 +90,9 @@ import com.xz.wallflip.data.model.WallpaperSource
 import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.navigation.ui.NavSharedElement
-import com.xz.wallflip.ui.components.BlurredTopBar
+import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
+import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
 import com.xz.wallflip.ui.components.WallpaperThumbnail
-import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.Job
@@ -100,8 +104,8 @@ import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
@@ -114,6 +118,10 @@ import top.yukonga.miuix.kmp.icon.extended.Photos
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import com.xz.wallflip.domain.livewallpaper.LiveWallpaperHelper
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
+
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixShape
@@ -170,7 +178,7 @@ fun HomeScreen(
     val isInSelectionMode by viewModel.isInSelectionMode.collectAsState()
     val density = LocalDensity.current
     val scrollBehavior = MiuixScrollBehavior()
-    val backdrop = rememberTopBarBlurBackdrop()
+    val topBarHazeState = rememberKyantTopBarBackdrop()
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val gridColumns = when {
@@ -199,6 +207,7 @@ fun HomeScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshLiveWallpaperStatus()
+                viewModel.refreshDeveloperMode()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -226,8 +235,9 @@ fun HomeScreen(
     )
     val dragShadowElevationPx = with(density) { 16.dp.toPx() }
     val settleShadowMaxDistancePx = with(density) { 360.dp.toPx() }
-    val dragAutoScrollEdgePx = with(density) { 150.dp.toPx() } // 108 → 150：更大的加速区域
-    val dragAutoScrollMaxSpeedPx = with(density) { 2400.dp.toPx() } // 1800 → 2400：更快的最大速度
+    val dragAutoScrollTopEdgePx = with(density) { 250.dp.toPx() } // 顶部触发区
+    val dragAutoScrollBottomEdgePx = with(density) { 100.dp.toPx() } // 底部触发区
+    val dragAutoScrollMaxSpeedPx = with(density) { 1500.dp.toPx() } // 2400 → 1500：降低最大滚动速度
     val dragShadowShape = RoundedCornerShape(16.dp)
 
     // 新的状态管理（重构后）
@@ -235,6 +245,8 @@ fun HomeScreen(
     var visualOrderOverride by remember { mutableStateOf<List<Long>?>(null) }
     var gridRootOffset by remember { mutableStateOf(Offset.Zero) }
     val ruleBoundsById = remember { mutableStateMapOf<Long, Rect>() }
+    // 各规则卡片内开关的 bounds（grid 坐标系），用于在开关区域内禁止触发长按拖拽移动
+    val toggleBoundsById = remember { mutableStateMapOf<Long, Rect>() }
     val settleOffsetX = remember { Animatable(0f) }
     val settleOffsetY = remember { Animatable(0f) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
@@ -292,6 +304,8 @@ fun HomeScreen(
         ) ?: return
 
         val ruleId = itemInfo.key as? Long ?: return
+        // 触摸点落在该卡片的开关区域内时，不启动拖拽移动（长按开关只切换状态，不移动卡片）
+        if (toggleBoundsById[ruleId]?.containsPoint(touchOffset) == true) return
         val itemBounds = ruleBoundsById[ruleId] ?: return
         val currentIndex = currentRenderedRules.indexOfFirst { it.id == ruleId }
         if (currentIndex == -1) return
@@ -333,7 +347,8 @@ fun HomeScreen(
 
         dragState = current.copy(
             dragOffset = newDragOffset,
-            currentTargetIndex = newTargetIndex
+            currentTargetIndex = newTargetIndex,
+            touchPosition = current.touchPosition + dragAmount // 同步更新手指位置，供边缘自动滚动检测
         )
     }
 
@@ -460,30 +475,20 @@ fun HomeScreen(
                 val scrollDelta = calculateSelectionAutoScrollDelta(
                     layoutInfo = gridState.layoutInfo,
                     touchPosition = touchPosition,
-                    edgeThresholdPx = dragAutoScrollEdgePx,
+                    topEdgeThresholdPx = dragAutoScrollTopEdgePx,
+                    bottomEdgeThresholdPx = dragAutoScrollBottomEdgePx,
                     maxSpeedPxPerSecond = dragAutoScrollMaxSpeedPx,
                     frameDeltaSeconds = frameDeltaSeconds
                 )
                 if (scrollDelta != 0f) {
-                    val nestedAvailable = Offset(x = 0f, y = -scrollDelta)
-                    val preConsumed = scrollBehavior.nestedScrollConnection.onPreScroll(
-                        available = nestedAvailable,
-                        source = NestedScrollSource.UserInput
-                    )
-                    val gridAvailable = nestedAvailable - preConsumed
-                    val gridDelta = -gridAvailable.y
-                    val gridConsumed = if (gridDelta != 0f) {
-                        gridState.dispatchRawDelta(gridDelta)
+                    // 直接作用到 grid，绕过 TopAppBar 折叠层，保证上/下方向滚动速度对称
+                    val gridConsumed = gridState.dispatchRawDelta(scrollDelta)
+                    // 标题折叠/展开语义与正常滑动一致：折叠急性、展开惰性（仅到顶有剩余量时）
+                    if (scrollDelta > 0f) {
+                        scrollBehavior.state.heightOffset -= scrollDelta
                     } else {
-                        0f
+                        scrollBehavior.state.heightOffset -= (scrollDelta - gridConsumed)
                     }
-                    val nestedConsumed = Offset(x = 0f, y = -gridConsumed)
-                    val nestedRemaining = gridAvailable - nestedConsumed
-                    scrollBehavior.nestedScrollConnection.onPostScroll(
-                        consumed = nestedConsumed,
-                        available = nestedRemaining,
-                        source = NestedScrollSource.UserInput
-                    )
 
                     val itemInfo = findTouchedGridItem(
                         layoutInfo = gridState.layoutInfo,
@@ -500,10 +505,8 @@ fun HomeScreen(
                 }
             }
         }
-        scrollBehavior.nestedScrollConnection.onPostFling(
-            consumed = Velocity.Zero,
-            available = Velocity.Zero
-        )
+        // 自动滚动结束，标题吸附到全展开/全折叠，与正常滑动一致
+        scrollBehavior.settleTitle()
     }
 
     LaunchedEffect(dragState is DragState.Dragging) {
@@ -528,44 +531,32 @@ fun HomeScreen(
                         width = current.itemBounds.width.roundToInt(),
                         height = current.itemBounds.height.roundToInt()
                     ),
-                    edgeThresholdPx = dragAutoScrollEdgePx,
+                    topEdgeThresholdPx = dragAutoScrollTopEdgePx,
+                    bottomEdgeThresholdPx = dragAutoScrollBottomEdgePx,
                     maxSpeedPxPerSecond = dragAutoScrollMaxSpeedPx,
                     frameDeltaSeconds = frameDeltaSeconds
                 )
                 if (scrollDelta != 0f) {
-                    val nestedAvailable = Offset(x = 0f, y = -scrollDelta)
-                    val preConsumed = scrollBehavior.nestedScrollConnection.onPreScroll(
-                        available = nestedAvailable,
-                        source = NestedScrollSource.UserInput
-                    )
-                    val gridAvailable = nestedAvailable - preConsumed
-                    val gridDelta = -gridAvailable.y
-                    val gridConsumed = if (gridDelta != 0f) {
-                        gridState.dispatchRawDelta(gridDelta)
+                    // 直接作用到 grid，绕过 TopAppBar 折叠层，避免上/下方向滚动量被不对称消费
+                    val gridConsumed = gridState.dispatchRawDelta(scrollDelta)
+                    // 标题折叠/展开语义与正常滑动一致：折叠急性、展开惰性（仅到顶有剩余量时）
+                    if (scrollDelta > 0f) {
+                        // 向下滚动：标题立即折叠
+                        scrollBehavior.state.heightOffset -= scrollDelta
                     } else {
-                        0f
+                        // 向上滚动：仅当列表已到顶（grid 消费不掉的剩余量）才展开标题
+                        val leftover = scrollDelta - gridConsumed
+                        scrollBehavior.state.heightOffset -= leftover
                     }
-                    val nestedConsumed = Offset(x = 0f, y = -gridConsumed)
-                    val nestedRemaining = gridAvailable - nestedConsumed
-                    val postConsumed = scrollBehavior.nestedScrollConnection.onPostScroll(
-                        consumed = nestedConsumed,
-                        available = nestedRemaining,
-                        source = NestedScrollSource.UserInput
-                    )
-                    if (preConsumed.y != 0f || gridConsumed != 0f || postConsumed.y != 0f) {
-                        // 核心修复：提取底层发生的真实滚动总偏移，补偿给拖拽状态
-                        val totalCompensation = -(preConsumed.y + nestedConsumed.y + postConsumed.y)
-                        if (totalCompensation != 0f) {
-                            compensateScroll(Offset(x = 0f, y = totalCompensation))
-                        }
+                    if (gridConsumed != 0f) {
+                        // 把 grid 真实滚动的偏移补偿给拖拽状态
+                        compensateScroll(Offset(x = 0f, y = gridConsumed))
                     }
                 }
             }
         }
-        scrollBehavior.nestedScrollConnection.onPostFling(
-            consumed = Velocity.Zero,
-            available = Velocity.Zero
-        )
+        // 自动滚动结束，标题吸附到全展开/全折叠，与正常滑动一致
+        scrollBehavior.settleTitle()
     }
 
     val deleteCount = selectedIds.size
@@ -581,8 +572,8 @@ fun HomeScreen(
     Scaffold(
         topBar = {
             val chromeProgress = ((welcomeEntryProgress.value - 0.30f) / 0.70f).coerceIn(0f, 1f)
-            BlurredTopBar(
-                backdrop = backdrop,
+            KyantProgressiveBlurTopBar(
+                backdrop = topBarHazeState,
                 modifier = Modifier.graphicsLayer {
                     alpha = chromeProgress
                     translationY = -12.dp.toPx() * (1f - chromeProgress)
@@ -661,11 +652,19 @@ fun HomeScreen(
             end = paddingValues.calculateEndPadding(layoutDirection),
             bottom = paddingValues.calculateBottomPadding(),
         )
+        val kyantBackdrop = rememberKyantLayerBackdrop()
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MiuixTheme.colorScheme.background)
+                    .kyantLayerBackdrop(kyantBackdrop)
+            )
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MiuixTheme.colorScheme.background)
-                .layerBackdrop(backdrop)
+                .kyantLayerBackdrop(topBarHazeState)
         ) {
             Box(
                 modifier = Modifier
@@ -1019,9 +1018,23 @@ fun HomeScreen(
                                             )
                                         }
                                     },
+                                    backdrop = kyantBackdrop,
                                     selected = rule.id in selectedIds,
                                     inSelectionMode = isInSelectionMode,
                                     onLongPress = null,
+                                    onToggleBoundsInRoot = { rect ->
+                                        if (rect == null) {
+                                            toggleBoundsById.remove(rule.id)
+                                        } else {
+                                            // 转换到 grid 坐标系（与 ruleBoundsById / startDrag 的 touchOffset 一致）
+                                            toggleBoundsById[rule.id] = Rect(
+                                                left = rect.left - gridRootOffset.x,
+                                                top = rect.top - gridRootOffset.y,
+                                                right = rect.right - gridRootOffset.x,
+                                                bottom = rect.bottom - gridRootOffset.y
+                                            )
+                                        }
+                                    },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -1120,6 +1133,7 @@ fun HomeScreen(
                                     rule = liftedRule,
                                     onToggleEnabled = {},
                                     onClick = {},
+                                    backdrop = kyantBackdrop,
                                     selected = liftedRule.id in selectedIds,
                                     inSelectionMode = isInSelectionMode,
                                     onLongPress = null,
@@ -1222,6 +1236,7 @@ fun HomeScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -1433,7 +1448,8 @@ private fun findTouchedGridItem(
 private fun calculateSelectionAutoScrollDelta(
     layoutInfo: LazyGridLayoutInfo,
     touchPosition: Offset,
-    edgeThresholdPx: Float,
+    topEdgeThresholdPx: Float,
+    bottomEdgeThresholdPx: Float,
     maxSpeedPxPerSecond: Float,
     frameDeltaSeconds: Float
 ): Float {
@@ -1443,9 +1459,9 @@ private fun calculateSelectionAutoScrollDelta(
     val visibleBottom = layoutInfo.viewportEndOffset.toFloat()
     if (visibleBottom <= visibleTop) return 0f
 
-    val topProximity = ((edgeThresholdPx - (touchPosition.y - visibleTop)) / edgeThresholdPx)
+    val topProximity = ((topEdgeThresholdPx - (touchPosition.y - visibleTop)) / topEdgeThresholdPx)
         .coerceIn(0f, 1f)
-    val bottomProximity = ((edgeThresholdPx - (visibleBottom - touchPosition.y)) / edgeThresholdPx)
+    val bottomProximity = ((bottomEdgeThresholdPx - (visibleBottom - touchPosition.y)) / bottomEdgeThresholdPx)
         .coerceIn(0f, 1f)
     val velocity = when {
         bottomProximity > topProximity -> bottomProximity * bottomProximity * maxSpeedPxPerSecond
@@ -1460,7 +1476,8 @@ private fun calculateAutoScrollDelta(
     layoutInfo: LazyGridLayoutInfo,
     touchPosition: Offset, // 改为使用手指位置
     draggedItemSize: IntSize,
-    edgeThresholdPx: Float,
+    topEdgeThresholdPx: Float,
+    bottomEdgeThresholdPx: Float,
     maxSpeedPxPerSecond: Float,
     frameDeltaSeconds: Float
 ): Float {
@@ -1472,9 +1489,9 @@ private fun calculateAutoScrollDelta(
 
     // 使用手指触摸位置而不是卡片位置
     val fingerY = touchPosition.y
-    val topProximity = ((edgeThresholdPx - (fingerY - visibleTop)) / edgeThresholdPx)
+    val topProximity = ((topEdgeThresholdPx - (fingerY - visibleTop)) / topEdgeThresholdPx)
         .coerceIn(0f, 1f)
-    val bottomProximity = ((edgeThresholdPx - (visibleBottom - fingerY)) / edgeThresholdPx)
+    val bottomProximity = ((bottomEdgeThresholdPx - (visibleBottom - fingerY)) / bottomEdgeThresholdPx)
         .coerceIn(0f, 1f)
     val velocity = when {
         bottomProximity > topProximity ->
@@ -1500,6 +1517,21 @@ private fun IntOffset.distance(): Float {
 
 private fun distance(x: Float, y: Float): Float {
     return sqrt(x * x + y * y)
+}
+
+/**
+ * 自动滚动结束后，把 TopAppBar 标题吸附到「全展开」或「全折叠」，避免停在中间态。
+ * 复刻 MIUIX 内部 settleAppBar 的 snap 逻辑（collapsedFraction < 0.5 → 展开，否则折叠）。
+ */
+private suspend fun ScrollBehavior.settleTitle() {
+    val spec = snapAnimationSpec ?: return
+    if (state.heightOffset < 0f && state.heightOffset > state.heightOffsetLimit) {
+        val target = if (state.collapsedFraction < 0.5f) 0f else state.heightOffsetLimit
+        androidx.compose.animation.core.AnimationState(initialValue = state.heightOffset)
+            .animateTo(target, animationSpec = spec) {
+                state.heightOffset = value
+            }
+    }
 }
 
 @Composable
@@ -1576,10 +1608,12 @@ fun RuleCard(
     rule: WallpaperRule,
     onToggleEnabled: () -> Unit,
     onClick: () -> Unit,
+    backdrop: Backdrop,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     inSelectionMode: Boolean = false,
-    onLongPress: (() -> Unit)? = null
+    onLongPress: (() -> Unit)? = null,
+    onToggleBoundsInRoot: (Rect?) -> Unit = {}
 ) {
     val animationDuration = 300
 
@@ -1636,7 +1670,22 @@ fun RuleCard(
                 ) {
                     StatusPill(enabled = rule.enabled)
 
-                    Box(modifier = Modifier.size(width = 48.dp, height = 32.dp), contentAlignment = Alignment.CenterEnd) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 64.dp, height = 32.dp)
+                            .onGloballyPositioned { coordinates ->
+                                val pos = coordinates.positionInRoot()
+                                onToggleBoundsInRoot(
+                                    Rect(
+                                        left = pos.x,
+                                        top = pos.y,
+                                        right = pos.x + coordinates.size.width,
+                                        bottom = pos.y + coordinates.size.height
+                                    )
+                                )
+                            },
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
                         androidx.compose.animation.AnimatedVisibility(
                             visible = !inSelectionMode,
                             enter = fadeIn(animationSpec = tween(animationDuration)) +
@@ -1644,9 +1693,30 @@ fun RuleCard(
                             exit = fadeOut(animationSpec = tween(animationDuration)) +
                                     scaleOut(targetScale = 0.8f, animationSpec = tween(animationDuration))
                         ) {
-                            Switch(
-                                checked = rule.enabled,
-                                onCheckedChange = { onToggleEnabled() }
+                            com.xz.wallflip.ui.components.liquid.LiquidToggle(
+                                selected = { rule.enabled },
+                                onSelect = { onToggleEnabled() },
+                                backdrop = backdrop,
+                                allowToggleOff = false,
+                                modifier = Modifier.pointerInput(Unit) {
+                                    // 拦截开关区域内的 down 和按住期间的 move（Main pass）：
+                                    // LiquidToggle 自身（子节点）在 Main pass 先处理手势（横向滑动切换），
+                                    // 此 wrapper 随后消费 down + move，使父 Card 的 onClick 取消、
+                                    // 且纵向 move 不会被 LazyVerticalGrid 当成列表滚动。
+                                    // 关键：绝不消费 up——开关自身的点按/拖动切换依赖 up 完成。
+                                    awaitEachGesture {
+                                        awaitFirstDown(
+                                            requireUnconsumed = false,
+                                            pass = PointerEventPass.Main
+                                        ).consume()
+                                        do {
+                                            val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                                            event.changes.forEach { change ->
+                                                if (change.pressed) change.consume()
+                                            }
+                                        } while (event.changes.any { it.pressed })
+                                    }
+                                }
                             )
                         }
 
@@ -1691,6 +1761,7 @@ private fun TiledWallpaperThumbnail(
             size = null,
             showBorder = false,
             showBackground = true,
+            cacheTier = com.xz.wallflip.ui.components.ThumbnailCacheTier.THUMB,
         )
     }
 }

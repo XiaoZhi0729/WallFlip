@@ -117,6 +117,14 @@ dependencies {
     // OkHttp (显式依赖，用于 APK 下载)
     implementation(libs.okhttp)
 
+    // Kyant Backdrop (液态玻璃) + Shapes (G2 平滑圆角)
+    implementation(libs.kyant.backdrop)
+    implementation(libs.kyant.shapes)
+
+    // Haze (顶栏渐进模糊：原生 HazeProgressive 变强度渐变)
+    implementation(libs.haze)
+    implementation(libs.haze.blur)
+
     // MIUIX modules (通过复合构建引入)
     implementation(libs.miuix.core)
     implementation(libs.miuix.ui)
@@ -124,6 +132,8 @@ dependencies {
     implementation(libs.miuix.blur)
     implementation(libs.miuix.icons)
     implementation(libs.miuix.shapes)
+    implementation(libs.miuix.shader)
+    implementation(libs.miuix.squircle)
     implementation(libs.miuix.navigation3.ui)
 
     // Navigation3 dependencies

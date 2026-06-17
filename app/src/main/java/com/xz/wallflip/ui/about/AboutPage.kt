@@ -81,11 +81,18 @@ import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurColors
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.isRenderEffectSupported
+import top.yukonga.miuix.kmp.shader.isRenderEffectSupported
 import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
+import com.kyant.backdrop.backdrops.LayerBackdrop as KyantLayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import com.xz.wallflip.ui.components.ProgressiveBlurTopBar
 import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.shapes.SmoothRoundedCornerShape
@@ -103,6 +110,7 @@ fun AboutPage(
     val topAppBarScrollBehavior = MiuixScrollBehavior()
     val lazyListState = rememberLazyListState()
     val textureState = rememberAboutTextureState()
+    val topBarHazeState = rememberHazeState()
     var logoHeightPx by remember { mutableIntStateOf(0) }
     val hasUpdate = prefs.hasUpdateAvailable
 
@@ -169,26 +177,24 @@ fun AboutPage(
 
     Scaffold(
         topBar = {
-            SmallTopAppBar(
-                modifier = Modifier.textureBlur(
-                    backdrop = textureState.backdrop,
-                    shape = miuixShape(0.dp),
-                    blurRadius = textureState.blurRadius,
-                    noiseCoefficient = textureState.noiseCoefficient,
-                    downscaleFactor = 4,
-                    enabled = textureState.blurEnable,
-                ),
-                title = "关于",
-                scrollBehavior = topAppBarScrollBehavior,
-                color = Color.Transparent,
-                titleColor = colorScheme.onSurface.copy(alpha = titleAlpha),
-                defaultWindowInsetsPadding = false,
-                navigationIcon = {
-                    BackNavigationIcon(
-                        onClick = { nav.pop() },
-                    )
-                },
-            )
+            ProgressiveBlurTopBar(
+                hazeState = topBarHazeState,
+                opaqueBackground = false,
+                intensity = { titleAlpha },
+            ) {
+                SmallTopAppBar(
+                    title = "关于",
+                    scrollBehavior = topAppBarScrollBehavior,
+                    color = Color.Transparent,
+                    titleColor = colorScheme.onSurface.copy(alpha = titleAlpha),
+                    defaultWindowInsetsPadding = false,
+                    navigationIcon = {
+                        BackNavigationIcon(
+                            onClick = { nav.pop() },
+                        )
+                    },
+                )
+            }
         },
     ) { innerPadding ->
         AboutContent(
@@ -200,6 +206,7 @@ fun AboutPage(
             lazyListState = lazyListState,
             scrollProgress = scrollProgress,
             textureState = textureState,
+            topBarHazeState = topBarHazeState,
             blendConfigs = blendConfigs,
             configEntries = configEntries,
             currentConfigValue = currentConfigValue,
@@ -254,6 +261,7 @@ private fun AboutContent(
     lazyListState: LazyListState,
     scrollProgress: Float,
     textureState: AboutTextureState,
+    topBarHazeState: HazeState,
     blendConfigs: Map<String, List<BlendColorEntry>>,
     configEntries: List<Map.Entry<String, List<BlendColorEntry>>>,
     currentConfigValue: List<BlendColorEntry>,
@@ -329,7 +337,8 @@ private fun AboutContent(
         dynamicBackground = textureState.dynamicBackground,
         isOs3Effect = textureState.isOs3Effect,
         modifier = Modifier.fillMaxSize(),
-        bgModifier = Modifier.layerBackdrop(textureState.backdrop),
+        bgModifier = Modifier
+            .layerBackdrop(textureState.backdrop),
         effectBackground = textureState.effectBackground,
         alpha = { 1f - scrollProgress },
     ) {
@@ -372,7 +381,6 @@ private fun AboutContent(
                             blendColors = logoBlend,
                         ),
                         contentBlendMode = ComposeBlendMode.DstIn,
-                        downscaleFactor = 16,
                         enabled = textureState.blurEnable,
                     ),
                 text = "WallFlip",
@@ -469,7 +477,7 @@ private fun AboutContent(
         // Scrollable content
         LazyColumn(
             state = lazyListState,
-            modifier = Modifier.fillMaxSize().pageScrollModifiers(
+            modifier = Modifier.fillMaxSize().hazeSource(topBarHazeState).pageScrollModifiers(
                 topAppBarScrollBehavior,
             ),
             contentPadding = PaddingValues(

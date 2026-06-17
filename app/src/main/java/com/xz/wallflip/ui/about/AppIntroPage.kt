@@ -11,8 +11,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.xz.wallflip.ui.components.BlurredTopBar
-import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
+import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
+import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -21,7 +21,7 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.blur.layerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -30,11 +30,11 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun AppIntroPage(
     onNavigateBack: () -> Unit,
 ) {
-    val backdrop = rememberTopBarBlurBackdrop()
+    val backdrop = rememberKyantTopBarBackdrop()
 
     Scaffold(
         topBar = {
-            BlurredTopBar(backdrop = backdrop) {
+            KyantProgressiveBlurTopBar(backdrop = backdrop) {
                 TopAppBar(
                     title = "应用简介",
                     color = Color.Transparent,

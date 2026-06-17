@@ -63,8 +63,10 @@ import com.xz.wallflip.navigation.Screen
 import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.navigation.ui.NavSharedElement
-import com.xz.wallflip.ui.components.BlurredTopBar
+import com.xz.wallflip.ui.components.ProgressiveBlurTopBar
 import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import com.xz.wallflip.update.CheckResult
 import com.xz.wallflip.update.DownloadState
 import com.xz.wallflip.update.UpdateDownloader
@@ -95,7 +97,7 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurColors
-import top.yukonga.miuix.kmp.blur.isRenderEffectSupported
+import top.yukonga.miuix.kmp.shader.isRenderEffectSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import androidx.compose.ui.graphics.RectangleShape
@@ -124,6 +126,7 @@ fun WelcomeUpdateScreen(
     isLoading: Boolean = false,
 ) {
     val backdrop = rememberTopBarBlurBackdrop()
+    val topBarHazeState = rememberHazeState()
     val scrollBehavior = MiuixScrollBehavior()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -213,7 +216,7 @@ fun WelcomeUpdateScreen(
 
     Scaffold(
         topBar = {
-            BlurredTopBar(backdrop = backdrop) {
+            ProgressiveBlurTopBar(hazeState = topBarHazeState) {
                 TopAppBar(
                     title = "软件更新",
                     largeTitle = "",
@@ -287,7 +290,8 @@ fun WelcomeUpdateScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MiuixTheme.colorScheme.background)
-                    .layerBackdrop(backdrop),
+                    .layerBackdrop(backdrop)
+                    .hazeSource(topBarHazeState),
             ) {
                 Box(
                     modifier = Modifier
@@ -553,6 +557,7 @@ fun WelcomeUpdateDoneScreen(
     val context = LocalContext.current
     val prefs = remember { AppPreferences(context) }
     val backdrop = rememberTopBarBlurBackdrop()
+    val topBarHazeState = rememberHazeState()
     val scrollBehavior = MiuixScrollBehavior()
     val scope = rememberCoroutineScope()
     val configuration = LocalConfiguration.current
@@ -587,7 +592,7 @@ fun WelcomeUpdateDoneScreen(
 
     Scaffold(
         topBar = {
-            BlurredTopBar(backdrop = backdrop) {
+            ProgressiveBlurTopBar(hazeState = topBarHazeState) {
                 TopAppBar(
                     title = "软件更新",
                     largeTitle = "",
@@ -655,7 +660,8 @@ fun WelcomeUpdateDoneScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MiuixTheme.colorScheme.background)
-                    .layerBackdrop(backdrop),
+                    .layerBackdrop(backdrop)
+                    .hazeSource(topBarHazeState),
             ) {
                 Box(
                     modifier = Modifier
