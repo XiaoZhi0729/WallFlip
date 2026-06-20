@@ -1,4 +1,4 @@
-package com.xz.wallflip.ui.editor
+﻿package com.xz.wallflip.ui.editor
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Ok
@@ -106,10 +105,17 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
-import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import com.xz.wallflip.ui.components.WallFlipDialog
+import com.xz.wallflip.ui.components.rememberDialogState
+import com.xz.wallflip.ui.components.showDialog
+import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
 import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
 import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
+import com.xz.wallflip.ui.components.liquid.FloatingLiquidBackButton
+import com.xz.wallflip.ui.components.liquid.FloatingLiquidConfirmButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixShape
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -155,8 +161,7 @@ fun RuleEditorScreen(
         }
     }
     var editingTimeType by rememberSaveable { mutableStateOf<TimeType?>(null) }
-    var showUnsavedDialog by remember { mutableStateOf(false) }
-    var unsavedDialogMounted by remember { mutableStateOf(false) }
+    val unsavedDialog = rememberDialogState()
 
     val fixedExpanded = triggerType == TriggerType.FIXED_TIME
     val fixedBlur by animateFloatAsState(
@@ -180,6 +185,8 @@ fun RuleEditorScreen(
 
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberKyantTopBarBackdrop()
+    val buttonBackdrop = rememberKyantLayerBackdrop()
+    val screenBackdrop = rememberKyantLayerBackdrop()
 
     LaunchedEffect(saveError) {
         saveError?.let { msg ->
@@ -189,38 +196,44 @@ fun RuleEditorScreen(
     }
 
     BackHandler(enabled = viewModel.hasChanges()) {
-        unsavedDialogMounted = true
-        showUnsavedDialog = true
+        unsavedDialog.showDialog(
+            title = "是否保存修改？",
+            message = "当前规则已发生更改，是否保存此操作？",
+            items = listOf(
+                com.xz.wallflip.ui.components.DialogItemData("不保存", isPrimary = false) {
+                    nav.pop()
+                },
+                com.xz.wallflip.ui.components.DialogItemData("保存") {
+                    viewModel.saveRule { nav.pop() }
+                }
+            )
+        )
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize().kyantLayerBackdrop(screenBackdrop)) {
     Scaffold(
         topBar = {
-            KyantProgressiveBlurTopBar(backdrop = backdrop) {
-                TopAppBar(
+            KyantProgressiveBlurTopBar(
+                backdrop = backdrop,
+                exportedBackdrop = buttonBackdrop,
+            ) {
+                SmallTopAppBar(
                     title = "编辑规则",
                     color = androidx.compose.ui.graphics.Color.Transparent,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
-                        IconButton(onClick = {
-                            if (viewModel.hasChanges()) {
-                                unsavedDialogMounted = true
-                                showUnsavedDialog = true
-                            } else {
-                                nav.pop()
-                            }
-                        }) {
-                            Icon(MiuixIcons.Back, contentDescription = "返回")
-                        }
+                        Spacer(Modifier.size(50.dp))
                     },
                     actions = {
-                        IconButton(onClick = { viewModel.saveRule { nav.pop() } }) {
-                            Icon(MiuixIcons.Ok, contentDescription = "保存")
-                        }
+                        Spacer(Modifier.size(44.dp))
                     }
                 )
             }
         }
     ) { paddingValues ->
+        val stableTopPadding = remember { paddingValues.calculateTopPadding() }
+        val stableBottomPadding = remember { paddingValues.calculateBottomPadding() }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -232,8 +245,8 @@ fun RuleEditorScreen(
                     .fillMaxSize()
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentPadding = PaddingValues(
-                    top = paddingValues.calculateTopPadding(),
-                    bottom = paddingValues.calculateBottomPadding()
+                    top = stableTopPadding,
+                    bottom = stableBottomPadding
                 ),
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
@@ -594,62 +607,35 @@ fun RuleEditorScreen(
 
                 item { Spacer(Modifier.height(72.dp)) }
             }
-
-            if (unsavedDialogMounted) {
-                val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-                val bgColor = if (isDark) Color(0xFF242424) else Color(0xFFFFFFFF)
-                val btnColor = if (isDark) Color(0xFF434343) else Color(0xFFF0F0F0)
-                val textColor = if (isDark) Color.White else Color.Black
-
-                OverlayDialog(
-                    show = showUnsavedDialog,
-                    title = "是否保存修改？",
-                    titleColor = textColor,
-                    summary = "当前规则已发生更改，是否保存此操作？",
-                    summaryColor = textColor,
-                    backgroundColor = bgColor,
-                    exitDurationMillis = 500,
-                    onDismissRequest = { showUnsavedDialog = false },
-                    onDismissFinished = { unsavedDialogMounted = false },
-                    content = {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            TextButton(
-                                text = "不保存",
-                                onClick = {
-                                    showUnsavedDialog = false
-                                    unsavedDialogMounted = false
-                                    nav.pop()
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.textButtonColors(
-                                    color = btnColor,
-                                    textColor = textColor
-                                )
-                            )
-                            Spacer(Modifier.width(20.dp))
-                            TextButton(
-                                text = "保存",
-                                onClick = {
-                                    showUnsavedDialog = false
-                                    viewModel.saveRule {
-                                        unsavedDialogMounted = false
-                                        nav.pop()
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.textButtonColors(
-                                    color = Color(0xFF3382FF),
-                                    textColor = Color.White
-                                )
-                            )
-                        }
-                    }
-                )
-            }
         }
+    }
+        FloatingLiquidBackButton(
+            onClick = {
+                if (viewModel.hasChanges()) {
+                    unsavedDialog.showDialog(
+                        title = "是否保存修改？",
+                        message = "当前规则已发生更改，是否保存此操作？",
+                        items = listOf(
+                            com.xz.wallflip.ui.components.DialogItemData("不保存", isPrimary = false) {
+                                nav.pop()
+                            },
+                            com.xz.wallflip.ui.components.DialogItemData("保存") {
+                                viewModel.saveRule { nav.pop() }
+                            }
+                        )
+                    )
+                } else {
+                    nav.pop()
+                }
+            },
+            backdrop = buttonBackdrop,
+        )
+        FloatingLiquidConfirmButton(
+            onClick = { viewModel.saveRule { nav.pop() } },
+            backdrop = buttonBackdrop,
+        )
+        } // screenBackdrop Box
+        WallFlipDialog(dialogState = unsavedDialog, backdrop = screenBackdrop)
     }
     // 用 lastEditingTimeType 锁住 title，关闭动画期间 editingTimeType 变 null 时 title 保持不变
     var lastEditingTimeType by remember { mutableStateOf(TimeType.START) }

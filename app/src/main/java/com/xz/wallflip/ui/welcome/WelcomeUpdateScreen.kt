@@ -1,4 +1,4 @@
-package com.xz.wallflip.ui.welcome
+﻿package com.xz.wallflip.ui.welcome
 
 import android.Manifest
 import android.content.Intent
@@ -9,9 +9,12 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
+import com.xz.wallflip.R
 import com.xz.wallflip.BuildConfig
 import com.xz.wallflip.data.preferences.AppPreferences
 import com.xz.wallflip.data.repository.RuleRepository
@@ -63,10 +67,13 @@ import com.xz.wallflip.navigation.Screen
 import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.navigation.transition.NavTransitionType
 import com.xz.wallflip.navigation.ui.NavSharedElement
-import com.xz.wallflip.ui.components.ProgressiveBlurTopBar
-import com.xz.wallflip.ui.components.rememberTopBarBlurBackdrop
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
+import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
+import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
+import androidx.compose.foundation.layout.statusBarsPadding
+import com.xz.wallflip.ui.components.liquid.FloatingLiquidBackButton
+import com.xz.wallflip.ui.components.liquid.LiquidBackButton
 import com.xz.wallflip.update.CheckResult
 import com.xz.wallflip.update.DownloadState
 import com.xz.wallflip.update.UpdateDownloader
@@ -93,16 +100,9 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.blur.BlendColorEntry
-import top.yukonga.miuix.kmp.blur.BlurBlendMode
-import top.yukonga.miuix.kmp.blur.BlurColors
-import top.yukonga.miuix.kmp.shader.isRenderEffectSupported
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.textureBlur
-import androidx.compose.ui.graphics.RectangleShape
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Photos
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -125,8 +125,8 @@ fun WelcomeUpdateScreen(
     changelogSections: List<UpdateSection>? = null,
     isLoading: Boolean = false,
 ) {
-    val backdrop = rememberTopBarBlurBackdrop()
-    val topBarHazeState = rememberHazeState()
+    val topBarHazeState = rememberKyantTopBarBackdrop()
+    val liquidBackdrop = rememberKyantLayerBackdrop()
     val scrollBehavior = MiuixScrollBehavior()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -140,6 +140,12 @@ fun WelcomeUpdateScreen(
     var pausedProgress by remember { mutableIntStateOf(0) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    // 返回键玻璃随 popup 显隐压暗（popup 自带 dim 盖不住 hardware-layer 玻璃，单独叠色）
+    val backDimColor by animateColorAsState(
+        targetValue = if (showMoreMenu) Color.Black.copy(alpha = 0.6f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 250),
+        label = "back-button-dim",
+    )
     val isDark = isSystemInDarkTheme()
     val logoRes = if (isDark) {
         com.xz.wallflip.R.drawable.logo_shense
@@ -214,23 +220,23 @@ fun WelcomeUpdateScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
-            ProgressiveBlurTopBar(hazeState = topBarHazeState) {
-                TopAppBar(
-                    title = "软件更新",
-                    largeTitle = "",
+            KyantProgressiveBlurTopBar(
+                backdrop = topBarHazeState,
+                exportedBackdrop = liquidBackdrop,
+            ) {
+                SmallTopAppBar(
+                    title = "更新日志",
+                    color = androidx.compose.ui.graphics.Color.Transparent,
                     scrollBehavior = scrollBehavior,
-                    color = Color.Transparent,
                     navigationIcon = {
-                        IconButton(onClick = { nav.pop() }) {
-                            Icon(MiuixIcons.Back, contentDescription = "返回")
-                        }
+                        Spacer(Modifier.size(50.dp))
                     },
                     actions = {
-                        IconButton(onClick = { showMoreMenu = true }) {
-                            Icon(MiuixIcons.More, contentDescription = "更多")
-                        }
+                        Spacer(Modifier.size(50.dp))
+                        Box(modifier = Modifier.padding(top = 60.dp)) {
                         OverlayListPopup(
                             show = showMoreMenu,
                             popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
@@ -262,6 +268,7 @@ fun WelcomeUpdateScreen(
                                 }
                             },
                         )
+                        } // Box padding(top)
                     },
                 )
             }
@@ -273,25 +280,12 @@ fun WelcomeUpdateScreen(
             end = paddingValues.calculateEndPadding(layoutDirection),
             bottom = 0.dp,
         )
-        val surfaceColor = MiuixTheme.colorScheme.background
-        val blurEnabled = remember { isRenderEffectSupported() }
-        val bottomBlurColors = remember(surfaceColor) {
-            BlurColors(
-                blendColors = listOf(
-                    BlendColorEntry(
-                        color = surfaceColor.copy(alpha = 0.8f),
-                        mode = BlurBlendMode.SrcOver,
-                    ),
-                ),
-            )
-        }
         Box(Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MiuixTheme.colorScheme.background)
-                    .layerBackdrop(backdrop)
-                    .hazeSource(topBarHazeState),
+                    .kyantLayerBackdrop(topBarHazeState),
             ) {
                 Box(
                     modifier = Modifier
@@ -422,14 +416,7 @@ fun WelcomeUpdateScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .widthIn(max = contentMaxWidth)
-                        .textureBlur(
-                            backdrop = backdrop,
-                            shape = RectangleShape,
-                            blurRadius = 25f,
-                            colors = bottomBlurColors,
-                            enabled = blurEnabled,
-                        ),
+                        .widthIn(max = contentMaxWidth),
                 ) {
                     Column(
                         modifier = Modifier
@@ -508,6 +495,40 @@ fun WelcomeUpdateScreen(
             }
         }
     }
+        FloatingLiquidBackButton(
+            onClick = { nav.pop() },
+            backdrop = liquidBackdrop,
+        )
+        // 返回键遮罩：popup 显示时压暗返回键玻璃并拦截点击（玻璃在最顶 hardware layer，
+        // popup 自带 dim 盖不住，surfaceColor 也被玻璃提亮抵消，故在其上叠独立遮罩）
+        if (backDimColor != Color.Transparent) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 16.dp, top = 11.dp)
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(backDimColor)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showMoreMenu = false }
+                    )
+            )
+        }
+        LiquidBackButton(
+            onClick = { showMoreMenu = !showMoreMenu },
+            backdrop = liquidBackdrop,
+            iconRes = R.drawable.cresto_ic_ellipsis,
+            iconSize = androidx.compose.ui.unit.DpSize(width = 32.dp, height = 32.dp),
+            iconOffsetX = 0.dp,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(end = 16.dp, top = 11.dp),
+        )
+    }
 }
 
 @Composable
@@ -556,8 +577,8 @@ fun WelcomeUpdateDoneScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember { AppPreferences(context) }
-    val backdrop = rememberTopBarBlurBackdrop()
-    val topBarHazeState = rememberHazeState()
+    val topBarHazeState = rememberKyantTopBarBackdrop()
+    val liquidBackdrop = rememberKyantLayerBackdrop()
     val scrollBehavior = MiuixScrollBehavior()
     val scope = rememberCoroutineScope()
     val configuration = LocalConfiguration.current
@@ -590,18 +611,20 @@ fun WelcomeUpdateDoneScreen(
         )
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
-            ProgressiveBlurTopBar(hazeState = topBarHazeState) {
+            KyantProgressiveBlurTopBar(
+                backdrop = topBarHazeState,
+                exportedBackdrop = liquidBackdrop,
+            ) {
                 TopAppBar(
                     title = "软件更新",
                     largeTitle = "",
                     scrollBehavior = scrollBehavior,
                     color = Color.Transparent,
                     navigationIcon = {
-                        IconButton(onClick = { nav.pop() }) {
-                            Icon(MiuixIcons.Back, contentDescription = "返回")
-                        }
+                        Spacer(Modifier.size(50.dp))
                     },
                     bottomContent = {
                         Column(
@@ -643,25 +666,12 @@ fun WelcomeUpdateDoneScreen(
             end = paddingValues.calculateEndPadding(layoutDirection),
             bottom = 0.dp,
         )
-        val surfaceColor = MiuixTheme.colorScheme.background
-        val blurEnabled = remember { isRenderEffectSupported() }
-        val bottomBlurColors = remember(surfaceColor) {
-            BlurColors(
-                blendColors = listOf(
-                    BlendColorEntry(
-                        color = surfaceColor.copy(alpha = 0.8f),
-                        mode = BlurBlendMode.SrcOver,
-                    ),
-                ),
-            )
-        }
         Box(Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MiuixTheme.colorScheme.background)
-                    .layerBackdrop(backdrop)
-                    .hazeSource(topBarHazeState),
+                    .kyantLayerBackdrop(topBarHazeState),
             ) {
                 Box(
                     modifier = Modifier
@@ -757,14 +767,7 @@ fun WelcomeUpdateDoneScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .widthIn(max = contentMaxWidth)
-                    .textureBlur(
-                        backdrop = backdrop,
-                        shape = RectangleShape,
-                        blurRadius = 25f,
-                        colors = bottomBlurColors,
-                        enabled = blurEnabled,
-                    ),
+                    .widthIn(max = contentMaxWidth),
             ) {
                 Column(
                     modifier = Modifier
@@ -816,5 +819,7 @@ fun WelcomeUpdateDoneScreen(
                 }
             }
         }
+    }
+        FloatingLiquidBackButton(onClick = { nav.pop() }, backdrop = liquidBackdrop)
     }
 }

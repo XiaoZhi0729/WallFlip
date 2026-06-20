@@ -1,5 +1,6 @@
 ﻿package com.xz.wallflip.ui.editor
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -58,6 +59,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import com.xz.wallflip.navigation.transition.NavItemAppearance
+import com.xz.wallflip.navigation.ui.LocalCurrentNavTransition
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
@@ -76,6 +80,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -87,6 +92,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -103,6 +109,13 @@ import com.xz.wallflip.data.model.WallpaperTransform
 import com.xz.wallflip.data.preferences.LuminanceStore
 import com.xz.wallflip.domain.livewallpaper.LivePhotoDecoder
 import com.xz.wallflip.navigation.path.NavPath
+import com.xz.wallflip.ui.theme.WallFlipTheme
+import com.xz.wallflip.ui.components.WallFlipDialog
+import com.xz.wallflip.ui.components.rememberDialogState
+import com.xz.wallflip.ui.components.DialogItemData
+import com.xz.wallflip.ui.components.showDialog
+import com.xz.wallflip.ui.components.liquid.LiquidButton
+import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
 import com.xz.wallflip.util.ImageHelper
 import android.widget.Toast
 import com.xz.wallflip.data.model.SlowMotionMode
@@ -149,12 +162,15 @@ import top.yukonga.miuix.kmp.shader.isRenderEffectSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
-import com.xz.wallflip.ui.theme.WallFlipTheme
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.FilterQuality
 import coil3.request.ImageRequest
 import androidx.compose.foundation.layout.Spacer
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 private const val MinWallpaperScale = 1f
 private const val MaxWallpaperScale = 5f
 private const val MaxScaleOvershoot = 0.5f
@@ -175,6 +191,9 @@ private val SelectedButtonOuterSize = 59.dp
 private val SelectedBorderColor = Color(0xFF3382FF)
 private val PageIndicatorWidth = 6.dp
 private val PageIndicatorHeight = 72.dp
+// 指示器可视竖条仅 6dp 宽，触摸目标太窄，手指容易落到旁边的 Pager 上。
+// 用一个更宽的透明触摸区包住竖条，既好按又能拦截穿透。
+private val PageIndicatorTouchWidth = 44.dp
 
 /**
  * 单击预览卡片后请求全屏放大所需的数据。
@@ -220,7 +239,9 @@ private fun FullscreenPreviewOverlay(
     screenWidthPx: Int,
     screenHeightPx: Int,
     onProgress: (Float) -> Unit,
-    onDismissed: () -> Unit
+    onDismissed: () -> Unit,
+    onDismissStart: () -> Unit = {},
+    dismissSignal: Int = 0,
 ) {
     val density = LocalDensity.current
     val context = LocalContext.current
@@ -254,6 +275,7 @@ private fun FullscreenPreviewOverlay(
     fun dismiss() {
         if (dismissing) return
         dismissing = true
+        onDismissStart()
         scope.launch {
             progress.animateTo(0f, tween(durationMillis = 420, easing = emphasizedDecelerate))
             onProgress(0f)
@@ -266,6 +288,11 @@ private fun FullscreenPreviewOverlay(
     }
 
     BackHandler { dismiss() }
+
+    // 外部触发关闭（如顶部「退出」按钮）：signal 自增即收起全屏
+    LaunchedEffect(dismissSignal) {
+        if (dismissSignal > 0) dismiss()
+    }
 
     val src = request.sourceRect
     val fullW = screenWidthPx.toFloat().coerceAtLeast(1f)
@@ -413,29 +440,60 @@ fun WallpaperDualCropEditor(
 ) {
     WallFlipTheme(darkTheme = true) {
         Scaffold {
+        val view = LocalView.current
+        val density = LocalDensity.current
+        val statusBarTopDp = remember {
+            val insets = ViewCompat.getRootWindowInsets(view)
+            val topPx = insets?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+            with(density) { topPx.toDp() }
+        }
+        val navTransition = LocalCurrentNavTransition.current
+        DisposableEffect(Unit) {
+            val activity = view.context as Activity
+            val controller = WindowCompat.getInsetsController(activity.window, view)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            onDispose {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        LaunchedEffect(navTransition) {
+            val activity = view.context as Activity
+            val controller = WindowCompat.getInsetsController(activity.window, view)
+            if (navTransition == null) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+                return@LaunchedEffect
+            }
+            snapshotFlow { navTransition.appearance }
+                .collect { appearance ->
+                    when (appearance) {
+                        NavItemAppearance.Entered -> controller.hide(WindowInsetsCompat.Type.systemBars())
+                        NavItemAppearance.Exiting -> controller.show(WindowInsetsCompat.Type.systemBars())
+                        else -> {}
+                    }
+                }
+        }
         val dayLockState by dayViewModel.lockEditState.collectAsState()
         val dayDesktopState by dayViewModel.desktopEditState.collectAsState()
         val nightLockState by nightViewModel.lockEditState.collectAsState()
         val nightDesktopState by nightViewModel.desktopEditState.collectAsState()
 
-        var showUnsavedDialog by remember { mutableStateOf(false) }
-        var unsavedDialogMounted by remember { mutableStateOf(false) }
-
-        var showVideoImportDialog by remember { mutableStateOf(false) }
-        var videoImportDialogMounted by remember { mutableStateOf(false) }
-        var videoImportProgress by remember { mutableFloatStateOf(0f) }
-        var videoImportJob by remember { mutableStateOf<Job?>(null) }
-        // 跨作用域共享的取消标志：取消按钮 / 新导入开始时置 true，处理循环据此及时跳出。
-        // 用 AtomicBoolean 而非局部 var，使对话框取消按钮能真正联动到后台处理任务。
-        val videoImportCancelled = remember { AtomicBoolean(false) }
+        val unsavedDialog = rememberDialogState()
+        var triggerUnsavedDialog by remember { mutableStateOf(false) }
 
         val hasChanges = remember {
             derivedStateOf { dayViewModel.hasChanges() || nightViewModel.hasChanges() }
         }
         BackHandler(enabled = hasChanges.value) {
-            unsavedDialogMounted = true
-            showUnsavedDialog = true
+            triggerUnsavedDialog = true
         }
+        var videoImportDialogMounted by remember { mutableStateOf(false) }
+        var showVideoImportDialog by remember { mutableStateOf(false) }
+        var videoImportProgress by remember { mutableFloatStateOf(0f) }
+        var videoImportJob by remember { mutableStateOf<Job?>(null) }
+        // 跨作用域共享的取消标志：取消按钮 / 新导入开始时置 true，处理循环据此及时跳出。
+        // 用 AtomicBoolean 而非局部 var，使对话框取消按钮能真正联动到后台处理任务。
+        val videoImportCancelled = remember { AtomicBoolean(false) }
 
         var currentMode by remember { mutableStateOf(initialMode) }
         var currentPage by remember { mutableIntStateOf(initialPage) }
@@ -444,6 +502,10 @@ fun WallpaperDualCropEditor(
         var expandRequest by remember { mutableStateOf<FullscreenPreviewRequest?>(null) }
         // 覆盖层放大进度（0=卡片原位，1=全屏），供卡片 chrome 随进度渐隐渐显
         var expandProgress by remember { mutableFloatStateOf(0f) }
+        // 覆盖层是否正在收起：开始返回那一刻即 true，使左上按钮文字提前切回「取消」
+        var expandDismissing by remember { mutableStateOf(false) }
+        // 顶部「退出」按钮触发收起全屏：自增此信号通知覆盖层
+        var expandDismissSignal by remember { mutableIntStateOf(0) }
 
         val dayPagerState = rememberPagerState(initialPage = initialPage) { 2 }
         val nightPagerState = rememberPagerState(initialPage = initialPage) { 2 }
@@ -511,6 +573,7 @@ fun WallpaperDualCropEditor(
 
         val context = LocalContext.current
         val configuration = LocalConfiguration.current
+
         val isLargeScreen = configuration.smallestScreenWidthDp >= 600
         val isLandscapeWindow = configuration.screenWidthDp > configuration.screenHeightDp
         val cropTarget = remember(isLargeScreen, isLandscapeWindow) {
@@ -548,6 +611,14 @@ fun WallpaperDualCropEditor(
             drawRect(sheetBackground)
             drawContent()
         }
+        // 顶部「取消/应用」毛玻璃按钮专用 backdrop：源节点只包壁纸 Pager。
+        // 按钮是 Pager 的兄弟节点而非后代，读这个 backdrop 不会形成渲染树自引用
+        // （否则在 HyperOS 原生 MiBackgroundBlurBlend 路径上递归到栈溢出 SIGSEGV）。
+        // 顶部「取消/应用」+ 全屏「退出」液态玻璃按钮专用 backdrop：源节点只包壁纸 Pager。
+        // 按钮是 Pager 的兄弟节点而非后代，读这个 backdrop 不会形成渲染树自引用。
+        val liquidWallpaperBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
+        // 全屏预览时按钮采样源：覆盖层本身的内容（而非被遮挡的 Pager）
+        val liquidOverlayBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
 
         LaunchedEffect(showEffectSheet) {
             if (showEffectSheet) {
@@ -585,6 +656,28 @@ fun WallpaperDualCropEditor(
         var screenWidthPx by remember { mutableIntStateOf(0) }
         var screenHeightPx by remember { mutableIntStateOf(0) }
 
+        if (triggerUnsavedDialog) {
+            triggerUnsavedDialog = false
+            unsavedDialog.showDialog(
+                title = "是否保存修改？",
+                message = "当前壁纸编辑已发生更改，是否保存此操作？",
+                items = listOf(
+                    DialogItemData("不保存", isPrimary = false) {
+                        syncVisitedTopIsLock()
+                        scope.launch { delay(50); nav.pop() }
+                    },
+                    DialogItemData("保存") {
+                        scope.launch {
+                            dayViewModel.saveChanges(context, screenWidthPx, screenHeightPx)
+                            nightViewModel.saveChanges(context, screenWidthPx, screenHeightPx)
+                            syncVisitedTopIsLock()
+                            delay(50)
+                            nav.pop()
+                        }
+                    }
+                )
+            )
+        }
         LaunchedEffect(activePager.currentPage) {
             currentPage = activePager.currentPage
         }
@@ -882,7 +975,7 @@ fun WallpaperDualCropEditor(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF1A1A1A))
+                .background(Color.Black)
                 .layerBackdrop(effectSheetBackdrop)
                 .onSizeChanged {
                     screenWidthPx = it.width
@@ -891,7 +984,9 @@ fun WallpaperDualCropEditor(
         ) {
             androidx.compose.foundation.pager.VerticalPager(
                 state = verticalPagerState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .kyantLayerBackdrop(liquidWallpaperBackdrop),
                 userScrollEnabled = !showEffectSheet,
                 key = { it }
             ) { pageIndex ->
@@ -942,7 +1037,8 @@ fun WallpaperDualCropEditor(
                 val verticalOffset = verticalPagerState.currentPage + verticalPagerState.currentPageOffsetFraction
                 for (page in 0..1) {
                     val align = if (page == 0) Alignment.CenterStart else Alignment.CenterEnd
-                    val centeredOffset = (indicatorPadding - PageIndicatorWidth) / 2
+                    // 触摸区比可视竖条宽，按 touchWidth 居中放到原竖条所在位置
+                    val centeredOffset = (indicatorPadding - PageIndicatorTouchWidth) / 2
                     val horizontalOffset = if (page == 0) centeredOffset else -centeredOffset
                     VerticalPageIndicator(
                         verticalPageOffset = verticalOffset,
@@ -967,121 +1063,41 @@ fun WallpaperDualCropEditor(
                 }
             }
 
-            // 顶部栏退场用 spring 跟随放大进度，settle 时轻微过冲产生回弹手感
-            val topBarSpring by animateFloatAsState(
-                targetValue = expandProgress,
-                animationSpec = spring(
-                    dampingRatio = 0.6f,
-                    stiffness = Spring.StiffnessLow
-                ),
-                label = "topBarSpring"
-            )
-
-            Row(
+            // 左按钮移到覆盖层之后声明，确保 z-order 最高、不被 FullscreenPreviewOverlay 遮挡。
+            // 右按钮：「应用」，随展开渐隐
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 0.dp)
-                    .align(Alignment.TopCenter)
+                    .padding(top = statusBarTopDp, start = 20.dp, end = 20.dp)
+                    .align(Alignment.TopEnd)
                     .graphicsLayer {
-                        // 轻微上移 + 回弹（spring 过冲），渐隐用原始进度避免内容残留
                         alpha = panelAlpha * (1f - expandProgress.coerceIn(0f, 1f))
-                        translationY = -topBarSpring * 14.dp.toPx()
                     },
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                contentAlignment = Alignment.TopEnd
             ) {
-                EditorChip(
-                    text = "取消",
-                    backgroundColor = Color(0xFF3E3E3E),
-                    onClick = {
-                        if (hasChanges.value) {
-                            unsavedDialogMounted = true
-                            showUnsavedDialog = true
-                        } else {
-                            syncVisitedTopIsLock()
-                            // Wait for RuleEditorScreen to recompose and register new NavSharedElement
-                            scope.launch {
-                                delay(50)
-                                nav.pop()
-                            }
-                        }
-                    }
-                )
-                EditorChip(
-                    text = "应用",
-                    backgroundColor = if (hasWallpaper) Color(0xFF3382FF) else Color(0xFF3382FF).copy(alpha = 0.5f),
+                LiquidButton(
                     onClick = {
                         scope.launch {
                             dayViewModel.saveChanges(context, screenWidthPx, screenHeightPx)
                             nightViewModel.saveChanges(context, screenWidthPx, screenHeightPx)
                             syncVisitedTopIsLock()
-                            // Wait for RuleEditorScreen to recompose and register new NavSharedElement
                             delay(50)
                             nav.pop()
                         }
-                    }
-                )
-            }
-
-            if (unsavedDialogMounted) {
-                OverlayDialog(
-                    show = showUnsavedDialog,
-                    title = "是否保存修改？",
-                    titleColor = Color.White,
-                    summary = "当前壁纸编辑已发生更改，是否保存此操作？",
-                    summaryColor = Color.White,
-                    backgroundColor = Color(0xFF242424),
-                    exitDurationMillis = 500,
-                    onDismissRequest = { showUnsavedDialog = false },
-                    onDismissFinished = { unsavedDialogMounted = false },
-                    content = {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            TextButton(
-                                text = "不保存",
-                                onClick = {
-                                    showUnsavedDialog = false
-                                    unsavedDialogMounted = false
-                                    syncVisitedTopIsLock()
-                                    // Wait for RuleEditorScreen to recompose and register new NavSharedElement
-                                    scope.launch {
-                                        delay(50)
-                                        nav.pop()
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.textButtonColors(
-                                    color = Color(0xFF434343),
-                                    textColor = Color.White
-                                )
-                            )
-                            Spacer(Modifier.width(20.dp))
-                            TextButton(
-                                text = "保存",
-                                onClick = {
-                                    showUnsavedDialog = false
-                                    scope.launch {
-                                        dayViewModel.saveChanges(context, screenWidthPx, screenHeightPx)
-                                        nightViewModel.saveChanges(context, screenWidthPx, screenHeightPx)
-                                        syncVisitedTopIsLock()
-                                        // Wait for RuleEditorScreen to recompose and register new NavSharedElement
-                                        delay(50)
-                                        unsavedDialogMounted = false
-                                        nav.pop()
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.textButtonColors(
-                                    color = Color(0xFF3382FF),
-                                    textColor = Color.White
-                                )
-                            )
-                        }
-                    }
-                )
+                    },
+                    backdrop = liquidWallpaperBackdrop,
+                    tint = if (hasWallpaper) Color(0xFF3382FF).copy(alpha = 0.9f)
+                    else Color(0xFF3382FF).copy(alpha = 0.4f),
+                    minWidth = 58.dp,
+                    minHeight = 40.dp,
+                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        text = "应用",
+                        color = Color.White,
+                        style = MiuixTheme.textStyles.body1
+                    )
+                }
             }
 
             if (videoImportDialogMounted) {
@@ -1152,17 +1168,80 @@ fun WallpaperDualCropEditor(
             // 复用与卡片相同的 ElasticWallpaperImage 渲染，保证裁切/亮度/模糊一致。
             // 视频/实况壁纸：覆盖层内自带独立 VideoSurfaceLayer，seek 到卡片当前进度起播（帧级连续）。
             expandRequest?.let { req ->
-                FullscreenPreviewOverlay(
-                    request = req,
-                    screenWidthPx = screenWidthPx,
-                    screenHeightPx = screenHeightPx,
-                    onProgress = { expandProgress = it },
-                    onDismissed = {
-                        expandRequest = null
-                        expandProgress = 0f
+                Box(modifier = Modifier.fillMaxSize().kyantLayerBackdrop(liquidOverlayBackdrop)) {
+                    FullscreenPreviewOverlay(
+                        request = req,
+                        screenWidthPx = screenWidthPx,
+                        screenHeightPx = screenHeightPx,
+                        onProgress = { expandProgress = it },
+                        onDismissStart = { expandDismissing = true },
+                        onDismissed = {
+                            expandRequest = null
+                            expandProgress = 0f
+                            expandDismissSignal = 0
+                            expandDismissing = false
+                        },
+                        dismissSignal = expandDismissSignal
+                    )
+                }
+            }
+
+            // 左按钮：取消 / 退出 共用，仅切换文字。声明在覆盖层之后，z-order 最高。
+            // 全屏时用 liquidOverlayBackdrop（折射覆盖层里的全屏壁纸），
+            // 否则用 liquidWallpaperBackdrop（折射 Pager 壁纸）。
+            val isFullscreen = expandRequest != null
+            // 文字时机：开始返回的那一刻就切回「取消」（而非动画结束）。
+            // backdrop/onClick 仍按 expandRequest 判断——返回动画期间覆盖层还在渲染，
+            // 玻璃需继续折射全屏壁纸，点击也应走收起逻辑。
+            val showExitText = isFullscreen && !expandDismissing
+            LiquidButton(
+                onClick = {
+                    if (isFullscreen) {
+                        expandDismissSignal++
+                    } else if (hasChanges.value) {
+                        unsavedDialog.showDialog(
+                            title = "是否保存修改？",
+                            message = "当前壁纸编辑已发生更改，是否保存此操作？",
+                            items = listOf(
+                                DialogItemData("不保存", isPrimary = false) {
+                                    syncVisitedTopIsLock()
+                                    scope.launch { delay(50); nav.pop() }
+                                },
+                                DialogItemData("保存") {
+                                    scope.launch {
+                                        dayViewModel.saveChanges(context, screenWidthPx, screenHeightPx)
+                                        nightViewModel.saveChanges(context, screenWidthPx, screenHeightPx)
+                                        syncVisitedTopIsLock()
+                                        delay(50)
+                                        nav.pop()
+                                    }
+                                }
+                            )
+                        )
+                    } else {
+                        syncVisitedTopIsLock()
+                        scope.launch {
+                            delay(50)
+                            nav.pop()
+                        }
                     }
+                },
+                backdrop = if (isFullscreen) liquidOverlayBackdrop else liquidWallpaperBackdrop,
+                surfaceColor = Color(0xFF3E3E3E).copy(alpha = 0.55f),
+                minWidth = 58.dp,
+                minHeight = 40.dp,
+                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 9.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = statusBarTopDp, start = 20.dp)
+            ) {
+                Text(
+                    text = if (showExitText) "退出" else "取消",
+                    color = Color.White,
+                    style = MiuixTheme.textStyles.body1
                 )
             }
+
         }
 
         val effectTransform = if (currentMode == WallpaperMode.DAY) {
@@ -1179,6 +1258,7 @@ fun WallpaperDualCropEditor(
             onBrightnessChange = { activeVm.updateBrightness(activePage, cropTarget, it) },
             onBlurChange = { activeVm.updateBlurLevel(activePage, cropTarget, it) }
         )
+        WallFlipDialog(dialogState = unsavedDialog, backdrop = liquidWallpaperBackdrop)
         }
     }
 }
@@ -1591,28 +1671,44 @@ private fun VerticalPageIndicator(
     val barWidth = PageIndicatorWidth
     val barHeight = PageIndicatorHeight
 
-    Canvas(
+    Box(
         modifier = modifier
             .alpha(alpha * entranceProgress.value)
-            .width(barWidth)
+            .width(PageIndicatorTouchWidth)
             .height(barHeight)
+            .pointerInput(Unit) {
+                // 消费触摸区内所有指针事件，防止穿透到下层 VerticalPager 触发翻页
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(pass = PointerEventPass.Initial)
+                            .changes.forEach { it.consume() }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        val cornerPx = (barWidth / 2).toPx()
-        // 半透竖条背景
-        drawRoundRect(
-            color = Color(0x40FFFFFF),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx)
-        )
-        // 白色滑动指示器（高度为整体一半，与竖条同宽）
-        val fraction = verticalPageOffset.coerceIn(0f, 1f)
-        val thumbHeight = size.height / 2f
-        val thumbTop = fraction * (size.height - thumbHeight)
-        drawRoundRect(
-            color = Color.White,
-            topLeft = Offset(0f, thumbTop),
-            size = androidx.compose.ui.geometry.Size(size.width, thumbHeight),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx)
-        )
+        Canvas(
+            modifier = Modifier
+                .width(barWidth)
+                .height(barHeight)
+        ) {
+            val cornerPx = (barWidth / 2).toPx()
+            // 半透竖条背景
+            drawRoundRect(
+                color = Color(0x40FFFFFF),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx)
+            )
+            // 白色滑动指示器（高度为整体一半，与竖条同宽）
+            val fraction = verticalPageOffset.coerceIn(0f, 1f)
+            val thumbHeight = size.height / 2f
+            val thumbTop = fraction * (size.height - thumbHeight)
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(0f, thumbTop),
+                size = androidx.compose.ui.geometry.Size(size.width, thumbHeight),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx)
+            )
+        }
     }
 }
 
@@ -1769,37 +1865,6 @@ private fun EffectSheet(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun EditorChip(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    backgroundColor: Color = MiuixTheme.colorScheme.surfaceVariant,
-    onTextBottomPositioned: (Int) -> Unit = {}
-) {
-    Box(
-        modifier = modifier
-            .clip(miuixCapsuleShape())
-            .background(backgroundColor)
-            .clickable(
-                onClick = onClick,
-                role = androidx.compose.ui.semantics.Role.Button
-            )
-            .padding(horizontal = 28.dp, vertical = 9.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            color = Color.White,
-            style = MiuixTheme.textStyles.body1,
-            modifier = Modifier.onGloballyPositioned {
-                val position = it.positionInRoot()
-                onTextBottomPositioned((position.y + it.size.height).roundToInt())
-            }
-        )
     }
 }
 

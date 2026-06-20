@@ -1,4 +1,4 @@
-package com.xz.wallflip.ui.home
+﻿package com.xz.wallflip.ui.home
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -84,6 +85,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.xz.wallflip.R
 import com.xz.wallflip.data.model.TriggerCondition
 import com.xz.wallflip.data.model.WallpaperRule
 import com.xz.wallflip.data.model.WallpaperSource
@@ -93,16 +95,31 @@ import com.xz.wallflip.navigation.ui.NavSharedElement
 import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
 import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
 import com.xz.wallflip.ui.components.WallpaperThumbnail
+import com.xz.wallflip.ui.components.WallFlipDialog
+import com.xz.wallflip.ui.components.rememberDialogState
+import com.xz.wallflip.ui.components.DialogItemData
+import com.xz.wallflip.ui.components.showDialog
+import com.xz.wallflip.ui.components.liquid.FloatingLiquidBackButton
+import com.xz.wallflip.ui.components.liquid.LiquidButton
+import androidx.compose.foundation.layout.statusBarsPadding
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.snapshotFlow
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.res.painterResource
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -110,10 +127,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.Edit
-import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.icon.extended.Photos
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
@@ -179,6 +194,8 @@ fun HomeScreen(
     val density = LocalDensity.current
     val scrollBehavior = MiuixScrollBehavior()
     val topBarHazeState = rememberKyantTopBarBackdrop()
+    val backButtonBackdrop = rememberKyantLayerBackdrop()
+    val screenBackdrop = rememberKyantLayerBackdrop()
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val gridColumns = when {
@@ -255,6 +272,7 @@ fun HomeScreen(
 
     var updateInfo by remember { mutableStateOf<com.xz.wallflip.update.UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
+        if (!com.xz.wallflip.data.preferences.AppPreferences(context).checkUpdateOnStartup) return@LaunchedEffect
         val result = com.xz.wallflip.update.UpdateChecker.check(com.xz.wallflip.BuildConfig.VERSION_CODE)
         if (result is com.xz.wallflip.update.CheckResult.HasUpdate) {
             updateInfo = result.info
@@ -264,8 +282,7 @@ fun HomeScreen(
     }
 
     // 选择模式状态
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    var deleteDialogMounted by remember { mutableStateOf(false) }
+    val deleteDialog = rememberDialogState()
     var deleteDialogCount by remember { mutableIntStateOf(0) }
     var selectionDragTouchPosition by remember { mutableStateOf<Offset?>(null) }
     var selectionAnchorIndex by remember { mutableStateOf<Int?>(null) }
@@ -569,11 +586,15 @@ fun HomeScreen(
 
     val showLiveWallpaperGuide by viewModel.showLiveWallpaperGuide.collectAsState()
 
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().kyantLayerBackdrop(screenBackdrop)) {
     Scaffold(
         topBar = {
             val chromeProgress = ((welcomeEntryProgress.value - 0.30f) / 0.70f).coerceIn(0f, 1f)
             KyantProgressiveBlurTopBar(
                 backdrop = topBarHazeState,
+                exportedBackdrop = backButtonBackdrop,
+                reserveBelow = 0.dp,
                 modifier = Modifier.graphicsLayer {
                     alpha = chromeProgress
                     translationY = -12.dp.toPx() * (1f - chromeProgress)
@@ -602,44 +623,12 @@ fun HomeScreen(
                         color = topBarColor,
                         navigationIcon = {
                             if (inSelectionMode) {
-                                IconButton(onClick = { viewModel.exitSelectionMode() }) {
-                                    Icon(MiuixIcons.Back, contentDescription = "退出选择")
-                                }
+                                Spacer(Modifier.size(50.dp))
                             }
                         },
                         actions = {
-                            if (inSelectionMode) {
-                                IconButton(onClick = { viewModel.toggleSelectAll() }) {
-                                    Icon(MiuixIcons.SelectAll, contentDescription = "全选")
-                                }
-                                IconButton(
-                                    onClick = {
-                                        deleteDialogCount = selectedIds.size
-                                        deleteDialogMounted = true
-                                        showDeleteDialog = true
-                                    },
-                                    enabled = selectedIds.isNotEmpty()
-                                ) {
-                                    Icon(
-                                        imageVector = MiuixIcons.Delete,
-                                        contentDescription = "删除",
-                                        tint = if (selectedIds.isNotEmpty()) {
-                                            MiuixTheme.colorScheme.onBackground
-                                        } else {
-                                            MiuixTheme.colorScheme.disabledOnSurface
-                                        }
-                                    )
-                                }
-                            } else {
-                                IconButton(onClick = { viewModel.enterSelectionMode() }) {
-                                    Icon(MiuixIcons.Edit, contentDescription = "编辑")
-                                }
-                                IconButton(onClick = {
-                                    nav.push(com.xz.wallflip.navigation.Screen.Settings, NavTransitionType.SwipeRight)
-                                }) {
-                                    Icon(MiuixIcons.More, contentDescription = "设置")
-                                }
-                            }
+                            Spacer(Modifier.size(50.dp).padding(end = 4.dp))
+                            Spacer(Modifier.size(50.dp).padding(end = 4.dp))
                         }
                     )
                 }
@@ -696,7 +685,7 @@ fun HomeScreen(
                             }
                             .padding(
                                 start = 12.dp,
-                                top = paddingValues.calculateTopPadding() + 16.dp,
+                                top = paddingValues.calculateTopPadding() + 4.dp,
                                 end = 12.dp,
                                 bottom = 88.dp + paddingValues.calculateBottomPadding()
                             ),
@@ -835,7 +824,7 @@ fun HomeScreen(
                             },
                         contentPadding = PaddingValues(
                             start = 12.dp,
-                            top = paddingValues.calculateTopPadding() + 16.dp,
+                            top = paddingValues.calculateTopPadding() + 4.dp,
                             end = 12.dp,
                             bottom = 88.dp + paddingValues.calculateBottomPadding(),
                         ),
@@ -1160,60 +1149,6 @@ fun HomeScreen(
                     )
                 }
 
-                if (deleteDialogMounted) {
-                    val dialogIsDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-                    val dialogBackgroundColor = if (dialogIsDark) Color(0xFF242424) else Color(0xFFFFFFFF)
-                    val dialogButtonColor = if (dialogIsDark) Color(0xFF434343) else Color(0xFFF0F0F0)
-                    val dialogTextColor = if (dialogIsDark) Color.White else Color.Black
-
-                    OverlayDialog(
-                        show = showDeleteDialog,
-                        title = "删除 ${deleteDialogCount} 项规则？",
-                        titleColor = dialogTextColor,
-                        summary = "所选规则将从此设备上删除，包括规则的触发设定与壁纸效果。删除后不可恢复",
-                        summaryColor = dialogTextColor,
-                        backgroundColor = dialogBackgroundColor,
-                        exitDurationMillis = 360,
-                        onDismissRequest = {
-                            showDeleteDialog = false
-                        },
-                        onDismissFinished = {
-                            deleteDialogMounted = false
-                        },
-                        content = {
-                            Row(
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                TextButton(
-                                    text = "取消",
-                                    onClick = {
-                                        showDeleteDialog = false
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.textButtonColors(
-                                        color = dialogButtonColor,
-                                        textColor = dialogTextColor
-                                    )
-                                )
-                                Spacer(Modifier.width(20.dp))
-                                TextButton(
-                                    text = "删除",
-                                    onClick = {
-                                        showDeleteDialog = false
-                                        viewModel.deleteSelected()
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.textButtonColors(
-                                        color = dialogButtonColor,
-                                        textColor = MiuixTheme.colorScheme.error
-                                    )
-                                )
-                            }
-                        }
-                    )
-                }
-
                 if (!isInSelectionMode) {
                     Box(
                         modifier = Modifier
@@ -1238,6 +1173,120 @@ fun HomeScreen(
             }
         }
         }
+    }
+        LiquidButtonPresence(visible = isInSelectionMode) { alpha, blurRadius ->
+            FloatingLiquidBackButton(
+                onClick = { viewModel.exitSelectionMode() },
+                backdrop = backButtonBackdrop,
+                iconRes = R.drawable.cresto_ic_xmark_bold,
+                iconSize = androidx.compose.ui.unit.DpSize(width = 32.dp, height = 32.dp),
+                iconOffsetX = 0.dp,
+                contentAlpha = alpha,
+                contentBlurRadius = blurRadius,
+            )
+        }
+
+        // 右侧浮层液态玻璃按钮（悬浮在 TopAppBar 之上，不受 clipToBounds 裁切）
+        val deleteEnabled = selectedIds.isNotEmpty()
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(end = 12.dp, top = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            val chromeProgress = ((welcomeEntryProgress.value - 0.30f) / 0.70f).coerceIn(0f, 1f)
+            LiquidButton(
+                onClick = if (isInSelectionMode) {
+                    { viewModel.toggleSelectAll() }
+                } else {
+                    { viewModel.enterSelectionMode() }
+                },
+                backdrop = backButtonBackdrop,
+                modifier = Modifier
+                    .size(50.dp)
+                    .graphicsLayer { alpha = chromeProgress },
+                minWidth = 50.dp,
+                minHeight = 50.dp,
+                contentPadding = PaddingValues(0.dp),
+                shadow = {
+                    com.kyant.backdrop.shadow.Shadow(
+                        radius = 20.dp,
+                        offset = androidx.compose.ui.unit.DpOffset(0.dp, 2.dp),
+                        color = Color.Black.copy(alpha = 0.14f),
+                    )
+                },
+            ) {
+                LiquidButtonIconTransition(state = isInSelectionMode) { inSelection ->
+                    Icon(
+                        imageVector = if (inSelection) MiuixIcons.SelectAll else MiuixIcons.Edit,
+                        contentDescription = if (inSelection) "全选" else "编辑",
+                        tint = MiuixTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+            LiquidButton(
+                onClick = if (isInSelectionMode) {
+                    {
+                        if (deleteEnabled) {
+                            deleteDialogCount = selectedIds.size
+                            deleteDialog.showDialog(
+                                title = "删除 ${selectedIds.size} 项规则？",
+                                message = "所选规则将从此设备上删除，包括规则的触发设定与壁纸效果。删除后不可恢复",
+                                items = listOf(
+                                    DialogItemData("取消", isPrimary = false) { },
+                                    DialogItemData("删除", isDestructive = true) {
+                                        viewModel.deleteSelected()
+                                    }
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    { nav.push(com.xz.wallflip.navigation.Screen.Settings, NavTransitionType.SwipeRight) }
+                },
+                backdrop = backButtonBackdrop,
+                modifier = Modifier
+                    .size(50.dp)
+                    .graphicsLayer { alpha = chromeProgress },
+                minWidth = 50.dp,
+                minHeight = 50.dp,
+                contentPadding = PaddingValues(0.dp),
+                isInteractive = !isInSelectionMode || deleteEnabled,
+                shadow = {
+                    com.kyant.backdrop.shadow.Shadow(
+                        radius = 20.dp,
+                        offset = androidx.compose.ui.unit.DpOffset(0.dp, 2.dp),
+                        color = Color.Black.copy(alpha = 0.14f),
+                    )
+                },
+            ) {
+                LiquidButtonIconTransition(state = isInSelectionMode) { inSelection ->
+                    if (inSelection) {
+                        Icon(
+                            imageVector = MiuixIcons.Delete,
+                            contentDescription = "删除",
+                            tint = if (!deleteEnabled) {
+                                MiuixTheme.colorScheme.disabledOnSurface
+                            } else {
+                                MiuixTheme.colorScheme.onBackground
+                            },
+                            modifier = Modifier.size(24.dp)
+                        )
+                    } else {
+                        Image(
+                            painter = painterResource(R.drawable.cresto_ic_gear),
+                            contentDescription = "设置",
+                            colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onBackground),
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
+            }
+        }
+        } // screenBackdrop Box
+        WallFlipDialog(dialogState = deleteDialog, backdrop = screenBackdrop)
     }
 }
 
@@ -1819,5 +1868,73 @@ private fun getTriggerDescription(trigger: TriggerCondition): String {
                 else -> "极夜"
             }
         }
+    }
+}
+
+/**
+ * 液态玻璃按钮图标切换动画：缩小+模糊 → 切换内容 → 弹性放大+去模糊，整体约 0.5s。
+ */
+@Composable
+private fun LiquidButtonIconTransition(
+    state: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable (Boolean) -> Unit,
+) {
+    var displayedState by remember { mutableStateOf(state) }
+    val progress = remember { Animatable(0f) }
+    val targetBlurRadius = with(LocalDensity.current) { 8.dp.toPx() }
+
+    LaunchedEffect(state) {
+        if (displayedState == state && progress.value == 0f) return@LaunchedEffect
+        progress.snapTo(0f)
+        // 并行：progress >= 0.5 时切换图标，无缝衔接
+        launch {
+            snapshotFlow { progress.value }.first { it >= 0.5f }
+            displayedState = state
+        }
+        progress.animateTo(1f, tween(500))
+        progress.snapTo(0f)
+    }
+
+    val blurVal = (sin(progress.value * Math.PI).toFloat() * targetBlurRadius).coerceAtLeast(0f)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.graphicsLayer {
+            renderEffect = if (blurVal > 0.1f) {
+                BlurEffect(blurVal, blurVal, TileMode.Decal)
+            } else null
+        }
+    ) {
+        content(displayedState)
+    }
+}
+
+/**
+ * 液态玻璃按钮出现/消失动画：可见时模糊淡入，隐藏时模糊淡出。
+ * 把 alpha/blur 值通过参数暴露给 content，不用外层 graphicsLayer 包裹，避免截断阴影。
+ */
+@Composable
+private fun LiquidButtonPresence(
+    visible: Boolean,
+    content: @Composable (alpha: Float, blurRadius: Float) -> Unit,
+) {
+    var mounted by remember { mutableStateOf(visible) }
+    val progress = remember { Animatable(if (visible) 1f else 0f) }
+    val targetBlurRadius = with(LocalDensity.current) { 10.dp.toPx() }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            mounted = true
+            progress.animateTo(1f, tween(350))
+        } else {
+            progress.animateTo(0f, tween(250))
+            mounted = false
+        }
+    }
+
+    if (mounted) {
+        val blurVal = ((1f - progress.value) * targetBlurRadius).coerceAtLeast(0f)
+        content(progress.value, blurVal)
     }
 }

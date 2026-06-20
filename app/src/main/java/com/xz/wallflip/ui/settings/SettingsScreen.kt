@@ -1,4 +1,4 @@
-package com.xz.wallflip.ui.settings
+﻿package com.xz.wallflip.ui.settings
 
 import android.Manifest
 import android.content.Intent
@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,7 +27,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
@@ -40,18 +40,15 @@ import com.xz.wallflip.util.PermissionHelper
 import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
 import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
 
+import com.xz.wallflip.ui.components.liquid.FloatingLiquidBackButton
 import com.xz.wallflip.ui.components.liquid.LiquidSwitchPreference
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -78,21 +75,21 @@ fun SettingsScreen(
     }
 
     val topBarHazeState = rememberKyantTopBarBackdrop()
-    val scrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
+    val backButtonBackdrop = rememberKyantLayerBackdrop()
 
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
-            KyantProgressiveBlurTopBar(backdrop = topBarHazeState) {
-                TopAppBar(
+            KyantProgressiveBlurTopBar(
+                backdrop = topBarHazeState,
+                exportedBackdrop = backButtonBackdrop,
+            ) {
+                SmallTopAppBar(
                 title = "设置",
-                largeTitle = "设置",
-                scrollBehavior = scrollBehavior,
                 color = androidx.compose.ui.graphics.Color.Transparent,
                 navigationIcon = {
-                    IconButton(onClick = { nav.pop() }) {
-                        Icon(MiuixIcons.Back, contentDescription = "返回")
-                    }
+                    Spacer(Modifier.size(50.dp))
                 }
                 )
             }
@@ -134,8 +131,7 @@ fun SettingsScreen(
             ) {
                 LazyColumn(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        .fillMaxSize(),
                     contentPadding = PaddingValues(
                         top = paddingValues.calculateTopPadding(),
                         bottom = paddingValues.calculateBottomPadding()
@@ -348,5 +344,7 @@ fun SettingsScreen(
             }
             }
         }
+    }
+        FloatingLiquidBackButton(onClick = { nav.pop() }, backdrop = backButtonBackdrop)
     }
 }
