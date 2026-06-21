@@ -36,7 +36,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurColors
-import top.yukonga.miuix.kmp.blur.isRenderEffectSupported
+import top.yukonga.miuix.kmp.shader.isRenderEffectSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
@@ -120,7 +120,6 @@ fun HomeStartupLoading(
                             blurRadius = 150f,
                             colors = titleColors,
                             contentBlendMode = ComposeBlendMode.DstIn,
-                            downscaleFactor = 16,
                             enabled = blurEnabled
                         )
                         .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -144,7 +143,6 @@ fun HomeStartupLoading(
                             shape = SmoothRoundedCornerShape(36.dp),
                             blurRadius = 24f,
                             colors = iconColors,
-                            downscaleFactor = 8,
                             enabled = blurEnabled
                         ),
                     contentAlignment = Alignment.Center

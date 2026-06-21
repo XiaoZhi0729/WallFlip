@@ -150,6 +150,30 @@ class WallFlipLiveWallpaperService : WallpaperService() {
 
         private fun resolveIsLock(): Boolean = effectiveLockSurface() ?: isLockScreenVisible
 
+        // 设备是否处于「安全锁定」态（设置了 PIN/图案/密码/生物且尚未解锁）。
+        // 与 isKeyguardLocked 的区别：
+        //  - isKeyguardLocked 在不安全滑动锁/无锁屏设备上、以及亮屏解锁瞬间会瞬时返回 true，
+        //    据此渲染会先闪一帧锁屏壁纸再纠正为桌面；
+        //  - isDeviceLocked 仅在「真正需要凭据解锁、锁屏会持续呈现给用户」时为 true，无此瞬时假阳性。
+        // 用于亮屏/可见时判定是否应渲染锁屏壁纸：非安全锁定 → 直接渲染桌面，消除闪现。
+        private fun isDeviceSecurelyLocked(): Boolean {
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            // 🌟 核心优化：结合 isKeyguardLocked 和 isDeviceLocked。
+            // 在指纹解锁瞬间，isDeviceLocked 会率先变为 false，而 Keyguard 视图可能还在消失过程中（isKeyguardLocked 为 true）。
+            // 此时判定为「非安全锁定」并立即显示桌面壁纸，可以实现“直接进入桌面”的视觉效果。
+            return km.isKeyguardLocked && km.isDeviceLocked
+        }
+
+        // 设备是否配置了安全锁（PIN/图案/密码/生物）。这是稳定的「配置级」信号，
+        // 不随当前是否已锁定而瞬时抖动（区别于 isKeyguardLocked / isDeviceLocked）。
+        // 用于息屏时预测「下次亮屏是否会先呈现锁屏」：安全设备亮屏必先显示锁屏，
+        // 故息屏时即便此刻尚未锁定，也应把锁屏壁纸预渲染进 surface 缓冲，
+        // 否则亮屏先显示旧桌面缓冲 → 出现「桌面壁纸过渡到锁屏壁纸」的闪屏。
+        private fun isDeviceSecure(): Boolean {
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            return km.isDeviceSecure
+        }
+
         // ColorOS 直接滑动解锁时不发 USER_PRESENT 也不触发 onVisibilityChanged，
         // 此轮询在亮屏+锁屏期间以 ~300ms 间隔检测 keyguard 变化，一旦解锁立即切桌面壁纸。
         // 正常收到 USER_PRESENT 的设备（如小米）先走广播路径并 stop 轮询，不会重复渲染。
@@ -178,23 +202,17 @@ class WallFlipLiveWallpaperService : WallpaperService() {
         }
 
         // 解锁进桌面的统一入口，被 USER_PRESENT 广播与 keyguard 轮询共享。
-        // 幂等：若已切到桌面（isLockScreenVisible 已为 false）直接返回，
-        // 避免「轮询先检测到 + 随后 USER_PRESENT 又到」造成的二次渲染。
         private fun handleUnlockToDesktop() {
             stopKeyguardPolling()
+            // 恢复状态门槛，防止重复渲染（解决壁纸连续切换两次的问题）
             if (!isLockScreenVisible) return
+            
+            Log.d(TAG, "[$engineId] handleUnlockToDesktop: Definitive desktop transition")
             isLockScreenVisible = false
-            val lockSurface = effectiveLockSurface()
-            when (lockSurface) {
-                true -> Unit
-                false -> startRenderForCurrentSurface(playLivePhoto = true)
-                null -> if (isVideoPlaying) {
-                    isFinishingLockPhotoOnDesktop = true
-                    shouldPlayLivePhoto = false
-                } else {
-                    startRenderForCurrentSurface(playLivePhoto = true)
-                }
-            }
+            wakeHandledByVisibility = true 
+            // 🌟 找回动画：不再强制跳过过度动画。解锁时将通过 loadAndDrawWallpaper
+            // 正常触发 400ms 的淡入淡出，确保视觉连贯性。
+            startRenderForCurrentSurface(playLivePhoto = true)
         }
 
         private fun startRender(providedSource: WallpaperSource? = null) {
@@ -262,26 +280,38 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                     Intent.ACTION_SCREEN_OFF -> {
                         Log.d(TAG, "[$engineId f=${flagsStr()}] screenStateReceiver: SCREEN_OFF (lockSurface=$lockSurface)")
                         stopKeyguardPolling()
-                        isLockScreenVisible = true
-                        // 桌面专属引擎：屏幕灭时桌面 surface 不可见，无需重绘
-                        if (lockSurface == false) return
                         isFinishingLockPhotoOnDesktop = false  // 强制切换，清除收尾状态
+                        // 桌面专属引擎：屏幕灭时桌面 surface 不可见，无需重绘
+                        if (lockSurface == false) {
+                            isLockScreenVisible = true
+                            return
+                        }
+                        // 专属锁屏 surface 恒为锁；合并引擎按「设备是否配置安全锁」决定亮屏后是否进锁屏。
+                        // 注意：此处不能用 isDeviceSecurelyLocked()——在桌面按电源键息屏的瞬间设备尚未锁定，
+                        // 它会返回 false 而跳过预渲染，导致亮屏先显示旧桌面缓冲再过渡到锁屏（闪屏）。
+                        // isDeviceSecure() 是稳定的配置级信号：安全设备亮屏必先进锁屏，故应预渲染锁屏壁纸。
+                        val willLockOnWake = lockSurface == true || isDeviceSecure()
+                        isLockScreenVisible = willLockOnWake
+
+                        // 必须在息屏时预渲染锁屏壁纸，把它「烘焙」进 surface 缓冲。
+                        // 否则下次亮屏时系统会先显示旧缓冲（桌面壁纸），造成桌面→锁屏的闪屏。
+                        if (!willLockOnWake) return
                         startRenderForCurrentSurface()
                     }
                     Intent.ACTION_SCREEN_ON -> {
-                        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                        isLockScreenVisible = km.isKeyguardLocked
+                        // 如果 onVisibilityChanged 已经处理了本次亮屏，不要用可能滞后的系统状态覆盖它，
+                        // 否则会导致 isLockScreenVisible 被错误设回 true，进而引发重复渲染。
+                        if (!wakeHandledByVisibility) {
+                            isLockScreenVisible = isDeviceSecurelyLocked()
+                        }
                         // 实况只在锁屏 surface 播放；合并/旧设备回退 keyguard
                         val playLivePhoto = lockSurface ?: isLockScreenVisible
                         Log.d(TAG, "[$engineId f=${flagsStr()}] screenStateReceiver: SCREEN_ON -> isLocked=$isLockScreenVisible, lockSurface=$lockSurface, playLivePhoto=$playLivePhoto, wakeHandledByVisibility=$wakeHandledByVisibility")
-                        // onVisibilityChanged(true) 同步回调必早于本广播到达，已接管本次亮屏的渲染+播放。
-                        // 此时不重复渲染，否则会 cancel 正在播放的视频并重画尾帧封面 → 重播，造成闪烁。
-                        // visibility 未接管的边缘场景（wakeHandledByVisibility=false）下仍兜底渲染。
+                        
                         if (!wakeHandledByVisibility) {
                             startRenderForCurrentSurface(playLivePhoto = playLivePhoto)
                         }
-                        // ColorOS 解锁时不发 USER_PRESENT / onVisibilityChanged，
-                        // 轮询 keyguard 状态来补偿缺失的解锁信号
+                        // 无论谁处理的亮屏，只要判定为锁屏，就开始轮询解锁状态
                         if (isLockScreenVisible) {
                             startKeyguardPolling()
                         }
@@ -304,9 +334,8 @@ class WallFlipLiveWallpaperService : WallpaperService() {
             }
             Log.d(TAG, "[$engineId f=${flagsStr()}] onCreate: Engine created, Process=${android.os.Process.myPid()}")
 
-            // 初始化锁屏状态
-            val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-            isLockScreenVisible = km.isKeyguardLocked
+            // 初始化锁屏状态（与亮屏判定一致，用安全锁定态而非 isKeyguardLocked）
+            isLockScreenVisible = isDeviceSecurelyLocked()
             Log.d(TAG, "[$engineId f=${flagsStr()}] onCreate: initial isLockScreenVisible=$isLockScreenVisible")
 
             // 注册 wallpaper update BroadcastReceiver
@@ -385,26 +414,13 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                 }
             }
             if (visible) {
-                skipTransitionOnNextDraw = true
                 wakeHandledByVisibility = true
 
-                // 实时查询 KeyguardManager，不依赖广播中缓存的旧值
-                // 广播投递是异步的，onVisibilityChanged 作为同步回调总是先到达，
-                // 等待广播更新 isLockScreenVisible 会导致渲染错误的壁纸（闪烁）
-                // 仍同步更新 isLockScreenVisible 供合并/未知引擎回退，但切换判定基于 resolveIsLock()
-                val wasLock = resolveIsLock()
-                val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                isLockScreenVisible = km.isKeyguardLocked
-                val nowLock = resolveIsLock()
-                val surfaceSwitched = wasLock != nowLock
-                Log.d(TAG, "[$engineId f=${flagsStr()}] onVisibilityChanged: resolveIsLock=$nowLock keyguard=$isLockScreenVisible (was=$wasLock, switched=$surfaceSwitched)")
-
-                if (isPreview || !hasDrawnSuccessfully || surfaceSwitched) {
-                    Log.d(TAG, "onVisibilityChanged: Full load (preview=$isPreview, first=${!hasDrawnSuccessfully}, switched=$surfaceSwitched)")
-                    startRenderForCurrentSurface(playLivePhoto = nowLock)
-                    return
-                }
-
+                // 实时查询锁屏状态，不依赖广播中缓存的旧值
+                val wasLockAtVisibilityCall = resolveIsLock()
+                val wasLockVisibleAtVisibilityCall = isLockScreenVisible
+                
+                // 🚀 针对指纹解锁从熄屏直接进桌面的竞态条件。
                 val jobToWait = livePhotoJob
                 activeJob?.cancel()
                 livePhotoJob?.cancel()
@@ -412,13 +428,29 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                 activeJob = scope.launch {
                     jobToWait?.join()
                     if (!isActive) return@launch
+                    
+                    val isLocked = isDeviceSecurelyLocked()
+
+                    // 唤醒瞬绘当前正确壁纸，不做 crossfade。否则会拿「息屏前最后画的桌面位图」
+                    // 与「现在的锁屏位图」做淡入淡出 → 肉眼可见的桌面壁纸渐变成锁屏壁纸（即用户报告的「过渡」）。
+                    // 解锁→桌面的 400ms 动画走 handleUnlockToDesktop 路径，不受此处影响。
+                    skipTransitionOnNextDraw = true
+                    isLockScreenVisible = isLocked
+                    val nowLock = resolveIsLock()
+                    val surfaceSwitched = wasLockAtVisibilityCall != nowLock
+                    
+                    Log.d(TAG, "[$engineId f=${flagsStr()}] onVisibilityChanged: visible=true, resolveIsLock=$nowLock (switched=$surfaceSwitched)")
+
+                    // 只要判定为锁屏，就开始轮询解锁状态
+                    if (isLocked) {
+                        startKeyguardPolling()
+                    }
+
+                    // 恢复全量渲染路径，确保过渡动画生效
                     isVideoPlaying = false
                     currentStaticBitmap = null
-
-                    val isLock = resolveIsLock()
-
-                    // source 优先从内存缓存读，避免 IO 线程
-                    val currentSource = if (isLock) {
+                    
+                    val currentSource = if (nowLock) {
                         cachedLockSource ?: withContext(Dispatchers.IO) {
                             LiveWallpaperState.getLockWallpaper(this@WallFlipLiveWallpaperService)
                         }
@@ -428,34 +460,8 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                         }
                     }
                     if (!isActive) return@launch
-
-                    // 优先从 WallpaperCache 直接取（主线程内存查找，无 IO 开销）
-                    val cachedBitmap = currentSource?.let { WallpaperCache.get(it) }
-                    val isVideoSource = currentSource.isPlayableVideoWallpaper()
-                    if (cachedBitmap != null && !cachedBitmap.isRecycled) {
-                        Log.d(TAG, "[$engineId f=${flagsStr()}] onVisibilityChanged: Cache hit, instant draw (isLock=$isLock, isVideo=$isVideoSource)")
-                        skipTransitionOnNextDraw = false
-                        // 规则是否变化：切换规则时 loadAndDrawWallpaper 在 hidden 下跳过绘制，
-                        // 不更新 lastDrawnSource，所以返回桌面时 source 不一致标识「新规则首次渲染」。
-                        val sourceChanged = lastDrawnSource != currentSource
-                        // 非视频源始终画静态帧；视频源仅在规则切换后首返时画封面占位（防灰屏），
-                        // 从应用返回（source 未变）跳过绘制，保持视频定格的最后一帧。
-                        if (!isVideoSource || sourceChanged) {
-                            drawSingleFrame(cachedBitmap)
-                        }
-                        lastDrawnSource = currentSource
-                        lastDrawnBitmap = cachedBitmap
-                        hasDrawnSuccessfully = true
-                        // 锁屏 LivePhoto 每次可见都重播；桌面视频壁纸仅在规则切换后首次返回时播放一次
-                        // （source 变化），从应用返回桌面（source 未变）不重播，保持定格最后一帧。
-                        if (isLock || (isVideoSource && sourceChanged)) {
-                            triggerLivePhotoPlayback(currentSource, cachedBitmap)
-                        }
-                    } else {
-                        Log.d(TAG, "[$engineId f=${flagsStr()}] onVisibilityChanged: Cache miss, full load (isLock=$isLock)")
-                        if (isLock) shouldPlayLivePhoto = true
-                        loadAndDrawWallpaper(currentSource)
-                    }
+                    
+                    loadAndDrawWallpaper(currentSource)
                 }
             }
         }
@@ -521,6 +527,10 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                             is WallpaperSource.NetworkImage -> loadNetworkImage(source)
                             is WallpaperSource.SolidColor -> createSolidColorBitmap(source)
                         }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        // 🚀 核心修复：如果是协程取消（如快速切屏），直接向上抛出，
+                        // 不进入下面的 catch 块绘制灰色兜底图。这样屏幕会保持上一帧，不会闪现灰色。
+                        throw e
                     } catch (e: Exception) {
                         val sourceType = source::class.simpleName
                         val detail = when (source) {
@@ -529,6 +539,7 @@ class WallFlipLiveWallpaperService : WallpaperService() {
                             is WallpaperSource.SolidColor -> "color=#${Integer.toHexString(source.color)}"
                         }
                         Log.e(TAG, "loadAndDrawWallpaper: Failed to load $sourceType ($detail): ${e::class.simpleName} - ${e.message}", e)
+                        // 只有真正的加载失败（如文件丢失、格式错误）才使用灰色兜底
                         createFallbackBitmap()
                     }
                     WallpaperCache.put(source, cachedBitmap)

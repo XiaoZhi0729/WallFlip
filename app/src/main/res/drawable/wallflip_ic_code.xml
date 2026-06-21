@@ -1,4 +1,14 @@
-<?xml version="1.0" encoding="utf-8"?>
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
-  
-</selector>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+    <!-- 背景：尖角正方形，柔和的中性灰色 -->
+    <rect width="1024" height="1024" fill="#9BA1A6" rx="0" />
+
+    <!-- 代码括号符号（全出血无内边距） -->
+    <!-- 左侧的 "<" 括号：浅灰色 -->
+    <path d="M 196 0 L -195 512 L 196 1024" stroke="#D1D1D6" stroke-width="156" fill="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="10" />
+
+    <!-- 中间的 "/" 斜杠：深炭灰色 -->
+    <path d="M 196 0 L 828 1024" stroke="#3A3A3C" stroke-width="156" fill="none" stroke-linecap="butt" />
+
+    <!-- 右侧的 ">" 括号：浅灰色 -->
+    <path d="M 828 0 L 1219 512 L 828 1024" stroke="#D1D1D6" stroke-width="156" fill="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="10" />
+</svg>

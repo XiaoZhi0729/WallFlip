@@ -1137,6 +1137,7 @@ fun HomeScreen(
                 updateInfo?.let { info ->
                     com.xz.wallflip.update.UpdateDialog(
                         info = info,
+                        backdrop = screenBackdrop,
                         onDismiss = { updateInfo = null },
                         onStartDownload = {
                             com.xz.wallflip.update.pendingUpdateForNavigation = info

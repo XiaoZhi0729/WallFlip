@@ -1,4 +1,4 @@
-package com.xz.wallflip.ui.welcome
+﻿package com.xz.wallflip.ui.welcome
 
 import android.Manifest
 import android.content.Intent
@@ -66,6 +66,7 @@ import com.xz.wallflip.navigation.ui.NavSharedElement
 import com.xz.wallflip.ui.about.effect.BgEffectBackground
 import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
 import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
+import com.xz.wallflip.ui.components.liquid.FloatingLiquidBackButton
 import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
 
@@ -77,7 +78,6 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
@@ -299,6 +299,7 @@ private fun WelcomeSetup(
     }
     val allPermissionsGranted = permissionRows.all { it.checked }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             KyantProgressiveBlurTopBar(backdrop = backdrop) {
@@ -307,16 +308,14 @@ private fun WelcomeSetup(
                     largeTitle = "",
                     color = Color.Transparent,
                     navigationIcon = {
-                        IconButton(onClick = { nav.pop() }) {
-                            Icon(MiuixIcons.Back, contentDescription = "返回")
-                        }
+                        Spacer(Modifier.size(50.dp))
                     },
                     bottomContent = {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 26.dp)
-                                .padding(top = 0.dp, bottom = 24.dp),
+                                .padding(top = 0.dp, bottom = 16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Icon(
@@ -424,6 +423,8 @@ private fun WelcomeSetup(
                 }
             }
         }
+    }
+        FloatingLiquidBackButton(onClick = { nav.pop() }, backdrop = backdrop)
     }
 }
 

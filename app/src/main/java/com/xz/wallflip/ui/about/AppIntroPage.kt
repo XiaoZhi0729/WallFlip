@@ -1,11 +1,13 @@
-package com.xz.wallflip.ui.about
+﻿package com.xz.wallflip.ui.about
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -15,15 +17,12 @@ import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
 import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import com.kyant.backdrop.backdrops.layerBackdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import com.xz.wallflip.ui.components.liquid.FloatingLiquidBackButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -32,6 +31,7 @@ fun AppIntroPage(
 ) {
     val backdrop = rememberKyantTopBarBackdrop()
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             KyantProgressiveBlurTopBar(backdrop = backdrop) {
@@ -39,9 +39,7 @@ fun AppIntroPage(
                     title = "应用简介",
                     color = Color.Transparent,
                     navigationIcon = {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(MiuixIcons.Back, contentDescription = "返回")
-                        }
+                        Spacer(Modifier.size(50.dp))
                     },
                 )
             }
@@ -137,5 +135,7 @@ fun AppIntroPage(
                 Box(modifier = Modifier.height(12.dp))
             }
         }
+    }
+        FloatingLiquidBackButton(onClick = onNavigateBack, backdrop = backdrop)
     }
 }

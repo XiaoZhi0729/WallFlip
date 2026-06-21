@@ -12,6 +12,8 @@ class AppPreferences(context: Context) {
         private const val KEY_AUTO_START_GUIDE_ENABLED = "auto_start_guide_enabled"
         private const val KEY_LAST_SEEN_VERSION_CODE = "last_seen_version_code"
         private const val KEY_HAS_UPDATE_AVAILABLE = "has_update_available"
+        private const val KEY_DEVELOPER_MODE_ENABLED = "developer_mode_enabled"
+        private const val KEY_CHECK_UPDATE_ON_STARTUP = "check_update_on_startup"
     }
 
     var isFirstLaunch: Boolean
@@ -37,4 +39,12 @@ class AppPreferences(context: Context) {
     var hasUpdateAvailable: Boolean
         get() = prefs.getBoolean(KEY_HAS_UPDATE_AVAILABLE, false)
         set(value) = prefs.edit().putBoolean(KEY_HAS_UPDATE_AVAILABLE, value).apply()
+
+    var developerModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DEVELOPER_MODE_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_DEVELOPER_MODE_ENABLED, value).apply()
+
+    var checkUpdateOnStartup: Boolean
+        get() = prefs.getBoolean(KEY_CHECK_UPDATE_ON_STARTUP, true)
+        set(value) = prefs.edit().putBoolean(KEY_CHECK_UPDATE_ON_STARTUP, value).apply()
 }

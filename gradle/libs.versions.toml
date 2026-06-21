@@ -23,6 +23,7 @@ collection = "1.6.0"
 backdrop = "2.0.0"
 kyantShapes = "1.2.0"
 haze = "2.0.0-alpha03"
+confettiKit = "0.8.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -81,6 +82,7 @@ kyant-backdrop = { group = "io.github.kyant0", name = "backdrop", version.ref = 
 kyant-shapes = { group = "io.github.kyant0", name = "shapes", version.ref = "kyantShapes" }
 haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
 haze-blur = { group = "dev.chrisbanes.haze", name = "haze-blur", version.ref = "haze" }
+confetti-kit = { module = "io.github.vinceglb:confettikit", version.ref = "confettiKit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

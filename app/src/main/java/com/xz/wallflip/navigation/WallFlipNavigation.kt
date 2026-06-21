@@ -2,13 +2,16 @@ package com.xz.wallflip.navigation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +54,7 @@ import com.xz.wallflip.ui.welcome.WelcomeUpdateDoneScreen
 import com.xz.wallflip.ui.welcome.WelcomeUpdateScreen
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Add
 import top.yukonga.miuix.kmp.shapes.SmoothRoundedCornerShape
@@ -74,6 +78,7 @@ sealed class Screen {
     data object About : Screen()
     data object LicenseDetail : Screen()
     data object Changelog : Screen()
+    data object LiquidGlassDemo : Screen()
 }
 
 @Composable
@@ -140,10 +145,64 @@ fun WallFlipNavigation(
                 scheduler = scheduler,
                 playWelcomeEntryAnimation = screen.playWelcomeEntryAnimation,
                 floatingActionButton = {
-                    Box(
+                    val developerModeEnabled by homeViewModel.developerModeEnabled.collectAsState()
+                    Column(
                         modifier = Modifier.padding(end = 28.dp, bottom = 28.dp),
-                        contentAlignment = Alignment.BottomEnd
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        if (developerModeEnabled) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(
+                                        color = MiuixTheme.colorScheme.secondaryContainer,
+                                        shape = SmoothRoundedCornerShape(20.dp)
+                                    )
+                                    .clickable {
+                                        navPath.push(
+                                            item = Screen.LiquidGlassDemo,
+                                            type = NavTransitionType.SwipeRight
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "G",
+                                    color = MiuixTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(
+                                        color = MiuixTheme.colorScheme.secondaryContainer,
+                                        shape = SmoothRoundedCornerShape(20.dp)
+                                    )
+                                    .clickable { homeViewModel.addDebugRules() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "D",
+                                    color = MiuixTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(
+                                        color = MiuixTheme.colorScheme.secondaryContainer,
+                                        shape = SmoothRoundedCornerShape(20.dp)
+                                    )
+                                    .clickable { homeViewModel.deleteDebugRules() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "C",
+                                    color = MiuixTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
                         NavSharedElement(
                             key = "fab_add_rule",
                             cornerRadius = 28.dp,
@@ -231,7 +290,8 @@ fun WallFlipNavigation(
             }
 
             is Screen.Settings -> SettingsScreen(
-                nav = navPath
+                nav = navPath,
+                onDeveloperModeChanged = { homeViewModel.refreshDeveloperMode() }
             )
 
             is Screen.About -> AboutPage(
@@ -244,6 +304,10 @@ fun WallFlipNavigation(
             )
 
             is Screen.Changelog -> com.xz.wallflip.ui.about.ChangelogPage(
+                nav = navPath
+            )
+
+            is Screen.LiquidGlassDemo -> com.xz.wallflip.ui.demo.LiquidGlassDemoScreen(
                 nav = navPath
             )
         }

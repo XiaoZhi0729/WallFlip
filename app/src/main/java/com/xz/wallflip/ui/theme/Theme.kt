@@ -12,8 +12,8 @@ val HyperBlue = Color(0xFF3482FF)
 val HyperBlueDark = Color(0xFF277AF7)
 
 // 浅色模式 — 灰白阶梯背景
-val BackgroundLight = Color(0xFFF5F5F5)
-val SurfaceVariantLight = Color(0xFFEEEEEE)
+val BackgroundLight = Color(0xFFEEF0F2)
+val SurfaceVariantLight = Color(0xFFFFFFFF)
 val SurfaceContainerLight = Color(0xFFFFFFFF)
 val SecondaryVariantLight = Color(0xFFF8F8F8)
 val OnBackgroundLight = Color(0xFF1A1A1A)
@@ -22,11 +22,11 @@ val OnSurfaceActionsLight = Color(0xFF6B6B6B)
 val DimLight = Color(0x4D000000)
 val ErrorLight = Color(0xFFE53935)
 
-// 深色模式 — 阶梯深灰
-val BackgroundDark = Color(0xFF0F0F0F)
-val SurfaceVariantDark = Color(0xFF1E1E1E)
-val SurfaceContainerDark = Color(0xFF2A2A2A)
-val SecondaryVariantDark = Color(0xFF242424)
+// 深色模式 — 纯黑阶梯
+val BackgroundDark = Color(0xFF000000)
+val SurfaceVariantDark = Color(0xFF1B1C1D)
+val SurfaceContainerDark = Color(0xFF1B1C1D)
+val SecondaryVariantDark = Color(0xFF1B1C1D)
 val OnBackgroundDark = Color(0xFFE8E8E8)
 val OnSurfaceVariantDark = Color(0xFF8A8A8A)
 val OnSurfaceActionsDark = Color(0xFF9E9E9E)
@@ -50,20 +50,20 @@ fun WallFlipTheme(
             surfaceContainer = SurfaceContainerDark,
             onSurfaceContainer = OnBackgroundDark,
             onSurfaceContainerVariant = OnSurfaceVariantDark,
-            surfaceContainerHigh = Color(0xFF3A3A3A),
+            surfaceContainerHigh = Color(0xFF1C1C1E),
             onSurfaceContainerHigh = OnBackgroundDark,
-            surfaceContainerHighest = Color(0xFF404040),
+            surfaceContainerHighest = Color(0xFF2C2C2E),
             onSurfaceContainerHighest = OnBackgroundDark,
             onSurfaceVariantSummary = OnSurfaceVariantDark,
             onSurfaceVariantActions = OnSurfaceActionsDark,
             disabledOnSurface = Color(0xFF555555),
             secondaryVariant = SecondaryVariantDark,
             onSecondaryVariant = OnBackgroundDark,
-            disabledSecondaryVariant = Color(0xFF3A3A3A),
+            disabledSecondaryVariant = Color(0xFF1B1C1D),
             disabledOnSecondaryVariant = Color(0xFF555555),
             secondaryContainer = SurfaceVariantDark,
             onSecondaryContainer = OnBackgroundDark,
-            secondaryContainerVariant = Color(0xFF2E2E2E),
+            secondaryContainerVariant = Color(0xFF1B1C1D),
             onSecondaryContainerVariant = OnSurfaceVariantDark,
             primary = HyperBlue,
             onPrimary = Color.White,
@@ -81,15 +81,15 @@ fun WallFlipTheme(
             onError = Color.Black,
             errorContainer = Color(0xFF4A1C1C),
             onErrorContainer = ErrorDark,
-            tertiaryContainer = Color(0xFF2A2A2A),
+            tertiaryContainer = Color(0xFF1B1C1D),
             onTertiaryContainer = OnSurfaceVariantDark,
-            tertiaryContainerVariant = Color(0xFF252525),
-            outline = Color(0xFF444444),
-            dividerLine = Color(0xFF2E2E2E),
+            tertiaryContainerVariant = Color(0xFF1B1C1D),
+            outline = Color(0xFF2C2C2E),
+            dividerLine = Color(0xFF1C1C1E),
             windowDimming = DimDark,
             sliderKeyPoint = HyperBlue,
             sliderKeyPointForeground = Color.White,
-            sliderBackground = Color(0xFF2E2E2E)
+            sliderBackground = Color(0xFF1B1C1D)
         )
     } else {
         MiuixTheme.colorScheme.copy(

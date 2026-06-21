@@ -1,18 +1,18 @@
-package com.xz.wallflip.ui.about
+﻿package com.xz.wallflip.ui.about
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -22,9 +22,9 @@ import com.xz.wallflip.navigation.path.NavPath
 import com.xz.wallflip.ui.components.KyantProgressiveBlurTopBar
 import com.xz.wallflip.ui.components.rememberKyantTopBarBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
+import com.xz.wallflip.ui.components.liquid.FloatingLiquidBackButton
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
@@ -112,6 +112,55 @@ private val licenseItems = listOf(
         license = "Apache-2.0",
         url = "https://github.com/JetBrains/kotlin",
     ),
+    LicenseEntry(
+        name = "OkHttp",
+        description = "Android/JVM HTTP 客户端库",
+        author = "Square",
+        license = "Apache-2.0",
+        url = "https://github.com/square/okhttp",
+    ),
+    LicenseEntry(
+        name = "Kyant Shapes",
+        description = "G2 连续曲率平滑圆角形状库",
+        author = "Kyant0",
+        license = "Apache-2.0",
+        url = "https://github.com/Kyant0/shapes",
+    ),
+    LicenseEntry(
+        name = "Haze",
+        description = "Compose 渐进模糊效果库",
+        author = "Chris Banes",
+        license = "Apache-2.0",
+        url = "https://github.com/chrisbanes/haze",
+    ),
+    LicenseEntry(
+        name = "ConfettiKit",
+        description = "Compose 彩花粒子动效库",
+        author = "vinceglb",
+        license = "MIT",
+        url = "https://github.com/vinceglb/ConfettiKit",
+    ),
+    LicenseEntry(
+        name = "Cresto",
+        description = "iOS 风格图标与界面设计资源",
+        author = "Nevodev",
+        license = "MIT",
+        url = "https://github.com/Nevodev/Cresto",
+    ),
+    LicenseEntry(
+        name = "AndroidLiquidGlass",
+        description = "Android 液态玻璃视觉效果库",
+        author = "Kyant0",
+        license = "Apache-2.0",
+        url = "https://github.com/Kyant0/AndroidLiquidGlass",
+    ),
+    LicenseEntry(
+        name = "backdrop",
+        description = "Compose 实时背景采样库，支撑模糊/液态玻璃效果",
+        author = "Kyant0",
+        license = "Apache-2.0",
+        url = "https://github.com/Kyant0/backdrop",
+    ),
 )
 
 @Composable
@@ -121,20 +170,23 @@ fun LicenseDetailPage(
     val uriHandler = LocalUriHandler.current
     val scrollBehavior = MiuixScrollBehavior()
     val hazeState = rememberKyantTopBarBackdrop()
+    val buttonBackdrop = rememberKyantLayerBackdrop()
     val layoutDirection = LocalLayoutDirection.current
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
-            KyantProgressiveBlurTopBar(backdrop = hazeState) {
+            KyantProgressiveBlurTopBar(
+                backdrop = hazeState,
+                exportedBackdrop = buttonBackdrop,
+            ) {
                 TopAppBar(
                     title = "开源项目使用",
                     largeTitle = "开源项目使用",
                     scrollBehavior = scrollBehavior,
                     color = androidx.compose.ui.graphics.Color.Transparent,
                     navigationIcon = {
-                        IconButton(onClick = { nav.pop() }) {
-                            Icon(MiuixIcons.Back, contentDescription = "返回")
-                        }
+                        Spacer(Modifier.size(50.dp))
                     },
                 )
             }
@@ -215,5 +267,7 @@ fun LicenseDetailPage(
                 }
             }
         }
+    }
+        FloatingLiquidBackButton(onClick = { nav.pop() }, backdrop = buttonBackdrop)
     }
 }

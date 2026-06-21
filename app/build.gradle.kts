@@ -36,8 +36,8 @@ android {
         applicationId = "com.xz.wallflip"
         minSdk = 33
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.9.0-beta"
+        versionCode = 10
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += setOf("zh", "zh-rCN", "en")
@@ -124,6 +124,9 @@ dependencies {
     // Haze (顶栏渐进模糊：原生 HazeProgressive 变强度渐变)
     implementation(libs.haze)
     implementation(libs.haze.blur)
+
+    // ConfettiKit (关于页大图卡长按散花)
+    implementation(libs.confetti.kit)
 
     // MIUIX modules (通过复合构建引入)
     implementation(libs.miuix.core)

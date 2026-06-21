@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.xz.wallflip.data.model.WallpaperSource
 import com.xz.wallflip.data.model.WallpaperTransform
 import java.io.File
@@ -45,6 +46,35 @@ import top.yukonga.miuix.kmp.icon.extended.Photos
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.miuixShape
 
+/**
+ * 缩略图缓存层级：首页小图与编辑页大卡共享同一张图的内容键，
+ * 但各自带 tier 后缀，互不覆盖。FULL 用 THUMB 作占位键，实现「小图占位 + 异步升级」。
+ */
+enum class ThumbnailCacheTier(val suffix: String) {
+    THUMB("thumb"),
+    FULL("full"),
+}
+
+/**
+ * 与「显示尺寸无关」的内容键：同一张图（同 uri + 同 transform + 同朝向）始终得到同一个键，
+ * 首页加载后编辑页可直接命中，避免因请求尺寸不同导致的重复解码与闪白。
+ * 返回 null 表示该 source 不参与共享缓存（纯色 / 占位）。
+ */
+private fun localImageContentKey(source: WallpaperSource.LocalImage, useLandscape: Boolean): String {
+    val transform = if (useLandscape) source.landscapeTransform else source.portraitTransform
+    val cachePath = if (useLandscape) source.renderedLandscapeCachePath else source.renderedCachePath
+    val orientation = if (useLandscape) "ls" else "pt"
+    // 有预渲染缓存文件时，文件路径本身即唯一标识；否则用 uri + transform 签名
+    return if (cachePath != null && transform.blurRadius > 0f) {
+        "wf:$cachePath#$orientation"
+    } else {
+        "wf:${source.uri}#$orientation" +
+            "#b${transform.blurRadius}#s${transform.scale}" +
+            "#x${transform.offsetX}#y${transform.offsetY}" +
+            "#r${transform.rotationDegrees}#br${transform.brightness}"
+    }
+}
+
 @Composable
 fun WallpaperThumbnail(
     source: WallpaperSource?,
@@ -55,7 +85,8 @@ fun WallpaperThumbnail(
     showBackground: Boolean = true,
     useTransform: Boolean = true,
     placeholderIcon: androidx.compose.ui.graphics.vector.ImageVector = MiuixIcons.Photos,
-    fillParent: Boolean = false
+    fillParent: Boolean = false,
+    cacheTier: ThumbnailCacheTier = ThumbnailCacheTier.FULL
 ) {
     val explicitSize = size
     val shape = miuixShape(8.dp)
@@ -95,14 +126,30 @@ fun WallpaperThumbnail(
                 val activeTransform = if (useLandscape) source.landscapeTransform else source.portraitTransform
                 val activeCachePath = if (useLandscape) source.renderedLandscapeCachePath else source.renderedCachePath
 
+                // 内容键：同一张图首页(thumb)与编辑页(full)共享，full 用 thumb 作占位实现无缝升级
+                val contentKey = localImageContentKey(source, useLandscape)
+                val selfCacheKey = "$contentKey#${cacheTier.suffix}"
+                val placeholderKey = if (cacheTier == ThumbnailCacheTier.FULL) {
+                    "$contentKey#${ThumbnailCacheTier.THUMB.suffix}"
+                } else null
+
                 val renderedCacheFile = activeCachePath
                     ?.takeIf { useTransform && activeTransform.blurRadius > 0f }
                     ?.let(::File)
                     ?.takeIf { it.exists() }
 
                 if (renderedCacheFile != null) {
+                    val context = LocalContext.current
+                    val cachedModel = remember(renderedCacheFile, selfCacheKey, placeholderKey) {
+                        ImageRequest.Builder(context)
+                            .data(renderedCacheFile)
+                            .memoryCacheKey(selfCacheKey)
+                            .apply { placeholderKey?.let { placeholderMemoryCacheKey(it) } }
+                            .crossfade(true)
+                            .build()
+                    }
                     AsyncImage(
-                        model = renderedCacheFile,
+                        model = cachedModel,
                         contentDescription = "壁纸预览",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
@@ -132,21 +179,24 @@ fun WallpaperThumbnail(
                         val drawnWidth = with(density) { drawnWidthPx.toDp() }
                         val drawnHeight = with(density) { drawnHeightPx.toDp() }
                         val context = LocalContext.current
-                        val finalModel = remember(source.uri, targetRes, drawnWidthPx, drawnHeightPx) {
-                            if (targetRes > 0 && drawnWidthPx > 0f && drawnHeightPx > 0f) {
+                        val finalModel = remember(source.uri, targetRes, drawnWidthPx, drawnHeightPx, selfCacheKey, placeholderKey) {
+                            val builder = if (targetRes > 0 && drawnWidthPx > 0f && drawnHeightPx > 0f) {
                                 val ratio = drawnHeightPx / drawnWidthPx
                                 ImageRequest.Builder(context)
                                     .data(source.uri)
                                     .size(targetRes, (targetRes * ratio).roundToInt().coerceAtLeast(1))
                                     .scale(coil3.size.Scale.FILL)
-                                    .build()
                             } else {
                                 ImageRequest.Builder(context)
                                     .data(source.uri)
                                     .size(containerWidth.coerceAtLeast(1), containerHeight.coerceAtLeast(1))
                                     .scale(coil3.size.Scale.FILL)
-                                    .build()
                             }
+                            builder
+                                .memoryCacheKey(selfCacheKey)
+                                .apply { placeholderKey?.let { placeholderMemoryCacheKey(it) } }
+                                .crossfade(true)
+                                .build()
                         }
                         AsyncImage(
                             model = finalModel,
@@ -175,8 +225,17 @@ fun WallpaperThumbnail(
                         )
                     }
                 } else {
+                    val context = LocalContext.current
+                    val plainModel = remember(source.uri, selfCacheKey, placeholderKey) {
+                        ImageRequest.Builder(context)
+                            .data(source.uri)
+                            .memoryCacheKey(selfCacheKey)
+                            .apply { placeholderKey?.let { placeholderMemoryCacheKey(it) } }
+                            .crossfade(true)
+                            .build()
+                    }
                     AsyncImage(
-                        model = source.uri,
+                        model = plainModel,
                         contentDescription = "壁纸预览",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop

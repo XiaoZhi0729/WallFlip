@@ -137,7 +137,7 @@ object Converters {
             sunriseOffsetMinutes = sunriseOffset,
             sunsetOffsetMinutes = sunsetOffset,
             dayLockWallpaperType = dayLockType!!,
-            dayLockWallpaperUri = dayLockUri!!,
+            dayLockWallpaperUri = dayLockUri,
             dayLockWallpaperColor = dayLockColor,
             dayLockWallpaperPortraitTransform = dayLockImage?.portraitTransform?.toStorageString(),
             dayLockWallpaperLandscapeTransform = dayLockImage?.landscapeTransform?.toStorageString(),

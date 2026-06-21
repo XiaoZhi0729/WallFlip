@@ -36,6 +36,11 @@ class HomeViewModel(
     private val _showLiveWallpaperGuide = MutableStateFlow(false)
     val showLiveWallpaperGuide: StateFlow<Boolean> = _showLiveWallpaperGuide.asStateFlow()
 
+    private val appPreferences = com.xz.wallflip.data.preferences.AppPreferences(context)
+
+    private val _developerModeEnabled = MutableStateFlow(appPreferences.developerModeEnabled)
+    val developerModeEnabled: StateFlow<Boolean> = _developerModeEnabled.asStateFlow()
+
     private var liveWallpaperGuideDismissed = false
 
     init {
@@ -85,21 +90,21 @@ class HomeViewModel(
 
     fun toggleRuleEnabled(rule: WallpaperRule) {
         viewModelScope.launch {
-            if (!rule.enabled) {
-                val currentRules = repository.getAllRulesOnce()
-                repository.enableRuleExclusively(rule.id)
+            // 只允许"启用"，不允许手动关闭：enableRuleExclusively 保证任何时刻恰好一个规则启用，
+            // 手动关闭正在使用的规则会造成"规则已关但壁纸仍在用"的逻辑矛盾。
+            // 关闭只通过"启用另一个规则时自动取消上一个"来发生。
+            if (rule.enabled) return@launch
 
-                currentRules.forEach { existingRule ->
-                    if (existingRule.id != rule.id && existingRule.enabled) {
-                        scheduler.cancelRule(existingRule)
-                    }
+            val currentRules = repository.getAllRulesOnce()
+            repository.enableRuleExclusively(rule.id)
+
+            currentRules.forEach { existingRule ->
+                if (existingRule.id != rule.id && existingRule.enabled) {
+                    scheduler.cancelRule(existingRule)
                 }
-
-                scheduler.scheduleRule(rule.copy(enabled = true), applyImmediately = true)
-            } else {
-                repository.updateRule(rule.copy(enabled = false))
-                scheduler.cancelRule(rule)
             }
+
+            scheduler.scheduleRule(rule.copy(enabled = true), applyImmediately = true)
         }
     }
 
@@ -193,6 +198,35 @@ class HomeViewModel(
                 rule.copy(sortOrder = index)
             }
             repository.updateRules(rulesWithUpdatedOrder)
+        }
+    }
+
+    fun refreshDeveloperMode() {
+        _developerModeEnabled.value = appPreferences.developerModeEnabled
+    }
+
+    fun addDebugRules() {
+        viewModelScope.launch {
+            repeat(30) { i ->
+                repository.insertRule(
+                    WallpaperRule(
+                        name = "测试规则 ${i + 1}",
+                        trigger = com.xz.wallflip.data.model.TriggerCondition.SystemThemeMode,
+                        dayLockWallpaper = com.xz.wallflip.data.model.WallpaperSource.SolidColor(0xFF888888.toInt())
+                    )
+                )
+            }
+        }
+    }
+
+    fun deleteDebugRules() {
+        viewModelScope.launch {
+            val testRuleIds = repository.getAllRulesOnce()
+                .filter { it.name.startsWith("测试规则") }
+                .map { it.id }
+            if (testRuleIds.isNotEmpty()) {
+                repository.deleteRulesByIds(testRuleIds)
+            }
         }
     }
 }

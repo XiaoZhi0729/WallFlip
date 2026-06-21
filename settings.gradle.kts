@@ -40,6 +40,8 @@ includeBuild("miuix-main/miuix-main") {
         substitute(module("top.yukonga.miuix.kmp:miuix-blur")).using(project(":miuix-blur"))
         substitute(module("top.yukonga.miuix.kmp:miuix-icons")).using(project(":miuix-icons"))
         substitute(module("top.yukonga.miuix.kmp:miuix-shapes")).using(project(":miuix-shapes"))
+        substitute(module("top.yukonga.miuix.kmp:miuix-shader")).using(project(":miuix-shader"))
+        substitute(module("top.yukonga.miuix.kmp:miuix-squircle")).using(project(":miuix-squircle"))
         substitute(module("top.yukonga.miuix.kmp:miuix-navigation3-ui")).using(project(":miuix-navigation3-ui"))
     }
 }

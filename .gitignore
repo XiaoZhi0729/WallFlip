@@ -19,3 +19,36 @@ local.properties
 miuix-main/
 miuix-main-demo/
 SCEP.md
+
+# 升级临时备份(可删)
+.upgrade-backup/
+miuix-local-mods.diff
+
+# 构建产物
+*.apk
+app/release/
+
+# 本地工具目录
+.choccy/
+.orbit/
+handoff/
+docs/superpowers/
+
+# IDE 自动生成
+.idea/artifacts/
+
+# 日志文件
+*_log.txt
+log.txt
+error_log.txt
+build_log.txt
+build_full_log.txt
+
+# 崩溃日志
+C:*crash*.txt
+
+# 大型原生库（需单独下载）
+app/ncnn-android-vulkan/
+
+# 临时生成文件
+docs/changelog-0.9.0-beta.json

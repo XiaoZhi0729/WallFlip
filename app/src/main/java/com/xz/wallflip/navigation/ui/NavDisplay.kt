@@ -34,6 +34,8 @@ import com.xz.wallflip.navigation.transition.NavItemAppearance
 import com.xz.wallflip.navigation.transition.swipe.SwipeNavTransition
 import com.xz.wallflip.navigation.transition.zoom.ZoomNavTransition
 
+val LocalCurrentNavTransition = compositionLocalOf<com.xz.wallflip.navigation.transition.NavTransition?> { null }
+
 class NavItemLifecycleOwner : LifecycleOwner {
     private val registry = LifecycleRegistry(this)
     override val lifecycle: Lifecycle get() = registry
@@ -218,7 +220,10 @@ fun <T : Any> NavDisplay(
 
                     val screenContent = remember(state.key) {
                         movableContentOf {
-                            CompositionLocalProvider(LocalLifecycleOwner provides itemLifecycleOwner) {
+                            CompositionLocalProvider(
+                                LocalLifecycleOwner provides itemLifecycleOwner,
+                                LocalCurrentNavTransition provides state.transition
+                            ) {
                                 saveableStateHolder.SaveableStateProvider(state.key.toString()) {
                                     contentProvider(state.item)
                                 }
